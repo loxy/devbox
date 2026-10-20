@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # vm-cleanup — free disk space on a dev VM without touching settings,
-# projects, named Docker volumes or tagged images. Part of devbox.
+# projects, named Docker volumes or tagged images (unless ticked in -i). Part of devbox.
 #
 #   vm-cleanup            dry run: show what would be cleaned
 #   vm-cleanup -i         interactive checklist (safe steps pre-selected)
@@ -114,6 +114,43 @@ volta_needed() {
   done < <(find "$PROJECT_ROOT" -name node_modules -prune -o -name package.json -print0 2>/dev/null)
 }
 
+# Tagged images no container uses (not even a stopped one), minus KEEP_IMAGES,
+# as "tag<TAB>space freed<TAB>built ago". Never deleted automatically: whether
+# an image can be re-pulled or is still pinned can't be told from local metadata.
+unused_tagged_images() {
+  local keep_ids=()
+  (( ${#KEEP_IMAGES[@]} )) && mapfile -t keep_ids < <(docker image inspect -f '{{.Id}}' "${KEEP_IMAGES[@]}" 2>/dev/null)
+  docker system df -v --format '{{json .Images}}' 2>/dev/null \
+    | jq -r --args '.[] | select(.Containers == "0" and .Repository != "<none>" and .Tag != "<none>")
+        | select(.ID as $id | $ARGS.positional | index($id) | not)
+        | [.Repository + ":" + .Tag, .UniqueSize, .CreatedSince] | @tsv' "${keep_ids[@]}"
+}
+
+# Second checklist for -i, nothing ticked; prints the tags the user ticked.
+pick_images() {
+  local rows=() refs=() items=() row t sz age mark w=20 cols lines choice
+  mapfile -t rows < <(unused_tagged_images | sort -t $'\t' -k2,2hr)
+  (( ${#rows[@]} )) || return 0
+  # One grep over the projects marks tags they mention (compose files, scripts, docs).
+  mapfile -t refs < <(printf '%s\n' "${rows[@]}" | cut -f1 \
+    | grep -rhoIF --exclude-dir={node_modules,.git,vendor} -f - "$PROJECT_ROOT" 2>/dev/null | sort -u)
+  for row in "${rows[@]}"; do
+    IFS=$'\t' read -r t sz age <<<"$row"
+    mark=; printf '%s\n' "${refs[@]}" | grep -qxF -- "$t" && mark="used in ${PROJECT_ROOT/#"$HOME"/\~}"
+    items+=("$t" "$(printf '%9s  built %-14s %s' "$sz" "$age" "$mark")" OFF)
+    (( ${#t} > w )) && w=${#t}
+  done
+  cols=$(tput cols 2>/dev/null || echo 80) lines=$(tput lines 2>/dev/null || echo 24)
+  (( w += 56, w > cols )) && w=$cols
+  (( lines < 16 )) && lines=16
+  choice=$(whiptail --title "vm-cleanup: tagged Docker images" \
+             --ok-button "Delete ticked" --cancel-button Skip --checklist \
+             "Tick images to delete. Size = space freed if no other tag shares the image.
+Not listed: images a container uses, KEEP_IMAGES. Locally built ones can't be re-pulled!" \
+             "$lines" "$w" $(( lines - 9 )) "${items[@]}" 3>&1 1>&2 2>&3) || return 0
+  tr -d '"' <<<"$choice" | tr ' ' '\n' | grep .
+}
+
 # --- step registry ----------------------------------------------------------
 # add <id> <safe|deep> <description> <size hint> <command (run via bash -c)>
 S_ID=() S_TIER=() S_DESC=() S_HINT=() S_CMD=() NOTES=()
@@ -129,9 +166,14 @@ fi
 
 if have docker; then
   bk_total=$(docker system df --format '{{.Type}} {{.Size}}' 2>/dev/null | sed -n 's/^Build Cache //p')
+  # With buildx installed, `docker builder prune` is `docker buildx prune` and
+  # acts on the *selected* builder, which may be CROSSBUILDER. The daemon's own
+  # builder is named after the active context ("default" unless switched).
+  bk_prune="docker builder prune"
+  docker buildx version >/dev/null 2>&1 && bk_prune="docker buildx prune --builder $(q "$(docker context show)")"
   add buildkit safe "BuildKit cache older than ${BUILDKIT_KEEP_DAYS}d (default builder)" \
     "${bk_total:+of $bk_total}" \
-    "docker builder prune -f --filter until=$((BUILDKIT_KEEP_DAYS * 24))h"
+    "$bk_prune -f --filter until=$((BUILDKIT_KEEP_DAYS * 24))h"
   if [[ -n $CROSSBUILDER ]] && docker buildx inspect "$CROSSBUILDER" >/dev/null 2>&1; then
     add crossbuild safe "BuildKit cache capped at $CROSSBUILDER_MAX ($CROSSBUILDER)" \
       "$(docker buildx du --builder "$CROSSBUILDER" 2>/dev/null | awk '/^Total:/{print $2}')" \
@@ -206,6 +248,15 @@ if have volta && [[ -d ~/.volta/tools/image/node ]]; then
 fi
 
 if have docker; then
+  if have jq; then
+    n_tagged=$(unused_tagged_images | wc -l)
+    if (( INTERACTIVE )); then
+      (( n_tagged )) && add tagged deep "tagged Docker images (pick on next screen)" \
+        "$n_tagged unused" ":"     # command is set once images are ticked
+    elif (( n_tagged )); then
+      NOTES+=("$n_tagged tagged Docker images no container uses: vm-cleanup -i lets you pick")
+    fi
+  fi
   # all=false: only anonymous (64-hex) volumes, on any Docker version; named stay.
   add volumes deep "unused anonymous Docker volumes" \
     "$(docker volume ls -qf dangling=true | grep -cE '^[0-9a-f]{64}$') volumes" \
@@ -233,6 +284,19 @@ if (( INTERACTIVE )); then
   read -ra picked <<<"${choice//\"/}"
   for id in "${picked[@]}"; do
     for i in "${!S_ID[@]}"; do [[ ${S_ID[i]} == "$id" ]] && SELECTED+=("$i"); done
+  done
+  for s in "${!SELECTED[@]}"; do
+    i=${SELECTED[s]}
+    [[ ${S_ID[i]} == tagged ]] || continue
+    # Command substitution, not <(…): whiptail needs the terminal on stdin.
+    ticked=$(pick_images)
+    mapfile -t tags <<<"$ticked"; [[ -n $ticked ]] || tags=()
+    if (( ${#tags[@]} )); then
+      S_DESC[i]="tagged Docker images you ticked (${#tags[@]})"
+      S_CMD[i]="docker rmi $(q "${tags[@]}")"
+    else
+      unset 'SELECTED[s]'
+    fi
   done
   (( ${#SELECTED[@]} )) || { echo "Nothing selected."; exit 0; }
   APPLY=1
