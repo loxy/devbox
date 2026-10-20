@@ -36,6 +36,7 @@ export PATH="$HOME/.local/share/mise/shims:$HOME/.volta/bin:$HOME/.local/bin:$PA
 
 # Defaults; override any of them in the per-machine config below.
 BUILDKIT_KEEP_DAYS=7        # default builder: drop cache older than this
+CLAUDE_TMP_KEEP_DAYS=3      # Claude Code session temp dirs idle longer than this go
 CROSSBUILDER=               # extra buildx builder (docker-container driver) to cap, if any
 CROSSBUILDER_MAX=2gb        # …at this size
 PROJECT_ROOT=$HOME/dev      # scanned for Volta node pins
@@ -189,6 +190,28 @@ if have go; then
   add gobuild safe "Go build + test cache" "$(size ~/.cache/go-build)" \
     'go clean -cache -testcache -fuzzcache'
 fi
+
+# /tmp is only emptied at boot, and a dev VM rarely reboots.
+tmp=${TMPDIR:-/tmp}
+# Node's compile cache: one dir per Node version ever run, rebuilt on demand.
+node_cc=${NODE_COMPILE_CACHE:-$tmp/node-compile-cache}
+node_cc_dirs=("$node_cc"/*)
+(( ${#node_cc_dirs[@]} )) && add nodecc safe "Node compile cache (${#node_cc_dirs[@]} versions)" \
+  "$(size "$node_cc")" "rm -rf $(q "${node_cc_dirs[@]}")"
+
+# Claude Code temp (scratchpads, task output): per session under the project dir,
+# plus loose files at the top. An entry goes when nothing in it changed for
+# CLAUDE_TMP_KEEP_DAYS, so sessions still writing there keep theirs.
+claude_tmp=$tmp/claude-$EUID
+claude_stale=()
+for e in "$claude_tmp"/-*/* "$claude_tmp"/[!-]*; do
+  [[ -z $(find "$e" -mmin -$((CLAUDE_TMP_KEEP_DAYS * 1440)) -print -quit 2>/dev/null) ]] \
+    && claude_stale+=("$e")
+done
+(( ${#claude_stale[@]} )) && add claudetmp safe \
+  "Claude Code temp idle ${CLAUDE_TMP_KEEP_DAYS}d+ (${#claude_stale[@]} entries)" \
+  "$(size "${claude_stale[@]}")" \
+  "rm -rf $(q "${claude_stale[@]}"); rmdir $(q "$claude_tmp")/-*/ 2>/dev/null; true"
 
 # JVM crash leftovers (IntelliJ OOM heap dumps can be several GB each).
 crash_dumps=(~/java_error_in_*.hprof ~/java_error_in_*.log ~/hs_err_pid*.log)

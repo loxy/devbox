@@ -31,6 +31,8 @@ To find what else is big: `ncdu ~` or `sudo ncdu -x /`. Use the arrow keys to mo
 | safe | extra buildx builder capped at 2 GB (if `CROSSBUILDER` is set) | slower first rebuild |
 | safe | untagged Docker images | none |
 | safe | Go build/test cache | slower first build |
+| safe | Node compile cache in `/tmp` (one folder per Node version ever run) | slightly slower first start |
+| safe | Claude Code temp folders in `/tmp/claude-<uid>` (scratchpads, task output) with nothing changed for 3 days | idle sessions lose their scratch files |
 | safe | JVM crash dumps in `~` (`java_error_in_*.hprof`: IDE out-of-memory heap dumps, several GB each) | none |
 | deep | JetBrains indexes, caches, logs | re-index on next open |
 | deep | old JetBrains backends (keeps the newest per product, and any running one) | none |
@@ -96,6 +98,7 @@ KEEP_IMAGES=(my-toolbox:latest some-mcp:local)
 CROSSBUILDER=crossbuilder
 CROSSBUILDER_MAX=2gb
 BUILDKIT_KEEP_DAYS=7
+CLAUDE_TMP_KEEP_DAYS=3
 PROJECT_ROOT=$HOME/dev
 ```
 
