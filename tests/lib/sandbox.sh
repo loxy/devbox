@@ -1,13 +1,17 @@
 # shellcheck shell=bash
 # Hermetic sandbox for running bin/vm-cleanup in tests.
 #
-# Nothing real is reachable from inside:
-#  - HOME and TMPDIR point into the sandbox; the environment is cleared (env -i).
-#  - PATH holds only stub commands (docker, npm, go, uv, sudo, whiptail, ...)
-#    that log their calls, plus a curated set of harmless system tools. Real
-#    docker, ps, kill wrappers, sudo etc. are not on it.
-#  - Processes come from a table ($SB/procs) through VMC_TEST_HOOKS, which
-#    replaces the script's process-access functions; real ones are never seen.
+# What keeps a test away from real things:
+#  - Files: HOME and TMPDIR point into the sandbox and the environment is
+#    cleared (env -i). Everything the script touches derives from those two;
+#    an absolute path in a buggy step would not be caught.
+#  - Tools: PATH holds only stub commands (docker, npm, go, uv, sudo, whiptail,
+#    ...) that log their calls, plus a curated set of harmless system tools.
+#  - Processes: they come from a table ($SB/procs) through VMC_TEST_HOOKS,
+#    which replaces the script's process-access functions. `kill` (a builtin)
+#    is replaced too: any attempt fails the test. Fake PIDs lie above the
+#    kernel's maximum (4194304), so even a signal that slipped through could
+#    not reach a real process.
 #
 # Usage: sandbox_new; fixture_*; run_vmc [args...]; then inspect $SB/out,
 # $SB/rc, $SB/calls (one line per stub call) and the sandbox files.
@@ -40,6 +44,11 @@ run_vmc() {
     PATH="$SB/stubs:$SB/sys" SB="$SB" VMC_TEST_HOOKS="$SB/hooks.sh" \
     "$SB/sys/bash" "$VMC" "$@" >"$SB/out" 2>&1
   echo $? >"$SB/rc"
+  no_signals_sent
+}
+# Fails the test if the code under test tried to send a signal.
+no_signals_sent() {
+  [[ ! -s $SB/kills ]] || { echo "    the script tried to send signals:"; sed 's/^/      /' "$SB/kills"; exit 1; }
 }
 
 # Fake process table, one per line: pid ppid exe comm etime args...
@@ -52,6 +61,8 @@ all_exes() { awk '{ print $1, $3 }' "$SB/procs"; }
 proc_info() { awk -v p="$1" '$1 == p { s = $2 " " $5; for (i = 6; i <= NF; i++) s = s " " $i; print s }' "$SB/procs"; }
 proc_tree() { awk '{ print $1, $2, $4 }' "$SB/procs"; }
 proc_cmdline() { awk -v p="$1" '$1 == p { for (i = 6; i <= NF; i++) printf "%s ", $i }' "$SB/procs"; }
+# No signals from a test, ever: kill is a builtin, so a function replaces it.
+kill() { echo "kill $*" >>"$SB/kills"; return 1; }
 # -i: a terminal unless the test says otherwise.
 has_terminal() { [[ ! -f $SB/no-tty ]]; }
 EOF
@@ -185,7 +196,7 @@ fixture_claude_versions() {
   ln -s "$d/2.1.12" "$SB/home/.local/bin/claude"
 }
 fixture_claude_running() {
-  echo "500 1 $SB/home/.local/share/claude/versions/2.1.10 claude 01:00 claude" >>"$SB/procs"
+  echo "9000500 1 $SB/home/.local/share/claude/versions/2.1.10 claude 01:00 claude" >>"$SB/procs"
 }
 
 # Claude temp: an idle session (with a read-only dir), a fresh one, an empty
@@ -221,14 +232,14 @@ fixture_jetbrains() {
 fixture_backend_running() {
   local d=$SB/home/.cache/JetBrains/RemoteDev/dist/a_idea-2026.3
   fake_procs <<EOF
-100 1 /usr/bin/sh sh 2-03:00:00 /bin/sh $d/bin/remote-dev-server.sh run /home/dev/shop/
-101 100 $d/bin/remote-dev-server remote-dev-serv 2-03:00:00 $d/bin/remote-dev-server run /home/dev/shop/
-102 101 $d/bin/fsnotifier fsnotifier 2-03:00:00 fsnotifier
-110 101 /usr/bin/bash bash 05:00 bash
-111 110 /opt/claude claude 04:00 claude
-112 111 /opt/claude claude 01:00 claude subagent
-120 101 /usr/bin/bash bash 05:00 bash
-130 1 $d/jbr/bin/java java 3:00:00 java -cp gradle.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon
+9000100 1 /usr/bin/sh sh 2-03:00:00 /bin/sh $d/bin/remote-dev-server.sh run /home/dev/shop/
+9000101 9000100 $d/bin/remote-dev-server remote-dev-serv 2-03:00:00 $d/bin/remote-dev-server run /home/dev/shop/
+9000102 9000101 $d/bin/fsnotifier fsnotifier 2-03:00:00 fsnotifier
+9000110 9000101 /usr/bin/bash bash 05:00 bash
+9000111 9000110 /opt/claude claude 04:00 claude
+9000112 9000111 /opt/claude claude 01:00 claude subagent
+9000120 9000101 /usr/bin/bash bash 05:00 bash
+9000130 1 $d/jbr/bin/java java 3:00:00 java -cp gradle.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon
 EOF
 }
 

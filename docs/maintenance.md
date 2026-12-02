@@ -191,13 +191,21 @@ tests/run.sh            # all tests, then shellcheck (if installed, or via Docke
 tests/run.sh uv         # only tests whose name contains "uv"
 ```
 
-Each test runs `vm-cleanup` in its own sandbox (`tests/lib/sandbox.sh`). The sandbox
-has a fake home and temp folder and a cleared environment. `PATH` holds only stub
-commands (`docker`, `npm`, `uv`, `sudo`, `whiptail`, …) that log their calls,
-plus harmless system tools. Processes come from a table, through `VMC_TEST_HOOKS`.
-So a test can't delete real files, run real tools or see or signal real processes,
-however wrong the code under test is. One test also needs Docker, to create
-root-owned files; without Docker it is skipped.
+Each test runs `vm-cleanup` in its own sandbox (`tests/lib/sandbox.sh`):
+
+- **Files:** `HOME` and `TMPDIR` point into the sandbox, and the environment is
+  cleared. Everything the script touches derives from those two. A step that
+  used an absolute path would not be caught, so don't write one.
+- **Tools:** `PATH` holds only stub commands (`docker`, `npm`, `uv`, `sudo`,
+  `whiptail`, …) that log their calls, plus harmless system tools.
+- **Processes:** they come from a table, through `VMC_TEST_HOOKS`, which the
+  script honors only inside a sandbox. `kill` is replaced as well: any signal the
+  script tries to send fails the test. The fake PIDs lie above the kernel's
+  maximum, so even a signal that slipped past could not reach a real process.
+
+A test that creates something the sandbox can't remove on its own adds the
+command to `CLEANUP`; it runs even if the test fails. One test needs Docker, to
+create root-owned files; without Docker it is skipped.
 
 Never test against real processes: an earlier manual test of a step that stopped
 the IDE backend killed a running Claude Code session in the IDE terminal.

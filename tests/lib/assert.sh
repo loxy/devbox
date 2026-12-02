@@ -34,6 +34,9 @@ in_sandbox() {
       source "$SB/hooks.sh"
       ALL_EXES=$(all_exes) IDE_PROCS=$(ide_procs)
       eval "$2"' _ "$REPO_DIR/lib/vm-cleanup" "$1"
+  local rc=$?
+  no_signals_sent
+  return $rc
 }
 
 # Skip the test (needs something this machine doesn't have).

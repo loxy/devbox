@@ -2,8 +2,9 @@
 # Run the test suite: tests/run.sh [name-filter]
 #
 # Every test runs in its own subshell and sandbox (tests/lib/sandbox.sh): a
-# fake HOME and TMPDIR, stub commands, fake processes. The script under test
-# never sees the real home, real tools or real processes, and can't signal any.
+# fake HOME and TMPDIR, stub commands, fake processes; any signal the script
+# tries to send fails the test. See sandbox.sh for what is and isn't enforced.
+# A test can add shell commands to CLEANUP; they run even if it fails.
 # Also lints bin/vm-cleanup with shellcheck, if installed (or via Docker).
 set -uo pipefail
 cd "$(dirname "$0")" || exit 2
@@ -18,8 +19,9 @@ for file in vm-cleanup/test_*.sh; do
   for t in $(declare -F | awk '{ print $3 }' | grep '^test_'); do
     [[ -z $filter || $t == *"$filter"* ]] || { unset -f "$t"; continue; }
     log=$(
+      CLEANUP=()
       sandbox_new
-      trap 'chmod -R u+w "$SB" 2>/dev/null; rm -rf "$SB"' EXIT
+      trap 'for c in "${CLEANUP[@]}"; do eval "$c"; done; chmod -R u+w "$SB" 2>/dev/null; rm -rf "$SB"' EXIT
       "$t" 2>&1
     )
     case $? in

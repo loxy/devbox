@@ -22,12 +22,19 @@ test_uv_cleans_from_home() {
   assert_eq "$(cat "$SB/uv-cwd")" "$SB/home"
 }
 
+# Holds uv's cache lock the way a running `uv run`/`uvx` does: the test shell
+# keeps the file locked through an open descriptor until release_uv_lock.
+hold_uv_lock() {
+  exec {UV_LOCK_FD}>"$SB/home/.cache/uv/.lock"
+  flock -n "$UV_LOCK_FD" || fail "could not take the uv lock"
+}
+release_uv_lock() { exec {UV_LOCK_FD}>&-; }
+
 test_uv_skipped_while_a_uv_process_holds_the_lock() {
   fixture_caches
-  flock "$SB/home/.cache/uv/.lock" sleep 10 & local holder=$!
-  sleep 0.3
+  hold_uv_lock
   run_vmc --apply
-  kill "$holder" 2>/dev/null
+  release_uv_lock
   assert_rc 0
   assert_out_has "note: uv cache skipped: a running uv process (uv run, uvx) holds it"
   assert_not_called "uv cache clean"
@@ -36,10 +43,9 @@ test_uv_skipped_while_a_uv_process_holds_the_lock() {
 
 test_uv_run_skips_if_the_lock_is_taken_after_the_scan() {
   fixture_caches
-  flock "$SB/home/.cache/uv/.lock" sleep 10 & local holder=$!
-  sleep 0.3
+  hold_uv_lock
   local out; out=$(in_sandbox 'UV_LOCK=$HOME/.cache/uv/.lock; time_start=$SECONDS; run_uv; echo "rc=$? secs=$((SECONDS - time_start))"')
-  kill "$holder" 2>/dev/null
+  release_uv_lock
   [[ $out == *"skipped: a running uv process"*"rc=0 secs=0" ]] || fail "got: $out"
   assert_not_called "uv cache clean"
 }

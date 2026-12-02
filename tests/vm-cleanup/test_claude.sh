@@ -39,6 +39,7 @@ test_claude_tmp_reports_root_owned_dirs_and_removes_the_rest() {
   docker run --rm -v "$s:/s" alpine sh -c \
     'mkdir -p /s/charts/loki /s/emptyroot && echo x >/s/charts/loki/t && echo y >/s/rootfile && find /s -exec touch -t 202601010000 {} +' \
     || skip "docker run failed"
+  CLEANUP+=("docker run --rm -v '$s:/s' alpine rm -rf /s/charts /s/emptyroot /s/rootfile >/dev/null 2>&1")
   find "$c" -user "$EUID" -exec touch -h -d '10 days ago' {} +
   run_vmc --apply
   assert_rc 0
@@ -46,7 +47,6 @@ test_claude_tmp_reports_root_owned_dirs_and_removes_the_rest() {
   assert_out_has "note: 1 root-owned dirs in idle Claude temp"
   assert_gone "$s/mine.txt" "$s/emptyroot" "$s/rootfile"      # removable without sudo
   assert_exists "$s/charts/loki/t"
-  docker run --rm -v "$s:/s" alpine rm -rf /s/charts               # clean up as root
 }
 
 test_claude_versions_keep_current_newer_and_running() {
