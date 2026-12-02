@@ -9,7 +9,7 @@ which look-alike folders it must never delete.
 
 ```bash
 vm-cleanup                  # dry run: what would go, with sizes
-vm-cleanup -i               # checklist; safe steps pre-ticked, tagged images on request
+vm-cleanup -i               # checklist; safe steps pre-ticked, tagged images and backend stop on request
 vm-cleanup --apply          # safe tier
 vm-cleanup --apply --deep   # + deep tier
 ```
@@ -40,11 +40,34 @@ To find what else is big: `ncdu ~` or `sudo ncdu -x /`. Use the arrow keys to mo
 | deep | Go module cache | modules re-download |
 | deep | mise tool versions no tracked config uses | re-install on demand |
 | deep | Volta Node versions nothing pins | re-download on demand |
+| `-i` only | stop a leftover JetBrains backend (see below), so the index steps can run | next connect starts the backend again; **everything running in the IDE terminal ends too**, Claude sessions included |
 | `-i` only | tagged Docker images you tick in a second checklist (see below) | re-pull on next use; locally built images are gone |
 | deep | unused anonymous Docker volumes | data in volumes no container references |
 
+### JetBrains backend still running
+
 The JetBrains index step and the old-backend step are skipped while an IDE backend
 is running, including when it connects while the `-i` checklist is still open.
+
+Closing the JetBrains Client, or Gateway itself, does **not** stop the backend: it
+keeps running on the VM (with the project open and indexed, plus 2–4 GB of RAM) so
+that reconnecting is fast. It runs until you stop it. To stop it, use the ⋮ menu
+next to the project in Gateway > **Stop IDE Backend**, or `kill <pid>` in the VM.
+The script's note names the project, how long it has been up and the PID.
+`vm-cleanup -i` offers it as an unticked step `stopide`. When ticked, it runs before
+the index steps and waits up to 60 s for the backend and its helpers to exit.
+
+**Stopping the backend also ends everything started from the IDE's built-in
+terminal**: shells, dev servers, and Claude Code sessions running there. The note
+and the checklist say what would end (for example "2 Claude sessions, 3 terminal
+shells"). A killed Claude session can be continued with `claude --resume` in its
+project, but whatever it was doing at that moment is cut off.
+
+What counts as a running IDE: a `remote-dev-server` or `idea` launcher wherever it is
+installed (Gateway, Toolbox, `/opt`), anything else run from the Gateway backend
+folder, and a JVM running `com.intellij.idea.Main`. Gradle and Kotlin daemons that
+use the IDE's bundled Java don't count. They outlive the IDE by hours and would
+block the index steps for nothing.
 
 ### Tagged Docker images
 
@@ -85,6 +108,10 @@ These look like caches but aren't. Each was learned the hard way.
   rather than guessing.
 - **IDE versions:** "newest" isn't the same as "in use". The version folder named in
   the backend's `product-info.json` is always kept, even when a newer preview folder exists.
+- **IDE detection** goes by each process's executable (see above), not its command
+  line. Otherwise any shell whose command mentions the path (an agent running `grep
+  RemoteDev`, for example) looks like a running IDE. Paths are compared resolved,
+  so a symlinked `~/.cache` doesn't hide a running backend.
 - Paths are shell-quoted, so names with spaces are safe.
 
 ## Per-machine config
