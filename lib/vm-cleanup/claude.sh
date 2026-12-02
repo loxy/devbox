@@ -37,8 +37,12 @@ scan_claude_tmp() {
   fi
 }
 run_claudetmp() {
-  local n
-  chmod -R u+w "${CLAUDE_STALE[@]}" 2>/dev/null; rm -rf "${CLAUDE_STALE[@]}" 2>/dev/null
+  local e n
+  # Make read-only dirs removable. Not through a symlink entry: chmod -R follows
+  # a link given as an argument into its target (a project, say); rm then only
+  # removes the link. Links inside the tree are not followed.
+  for e in "${CLAUDE_STALE[@]}"; do [[ -L $e ]] || chmod -R u+w "$e" 2>/dev/null; done
+  rm -rf "${CLAUDE_STALE[@]}" 2>/dev/null
   rmdir "$CLAUDE_TMP"/-*/ 2>/dev/null   # project dirs this emptied
   if [[ -n $(find "${CLAUDE_STALE[@]}" \( "${ROOT_LEFT[@]}" \) -o ! -type d -print -quit 2>/dev/null) ]]; then
     echo '    some of your own files could not be removed' >&2; return 1

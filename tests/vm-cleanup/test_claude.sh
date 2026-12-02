@@ -65,3 +65,17 @@ test_claude_versions_untouched_without_the_native_launcher() {
   run_vmc
   assert_out_lacks "old Claude Code versions"
 }
+
+# chmod -R follows a symlink given as an argument; the cleanup must not make
+# the target (here a project) writable, nor delete it.
+test_claude_tmp_symlink_entry_leaves_its_target_alone() {
+  local c=$SB/tmp/claude-$EUID p=$SB/home/dev/shop
+  mkfile "$p/src/main.go"; chmod 444 "$p/src/main.go"; chmod 555 "$p/src"
+  mkdir -p "$c"; ln -s "$p" "$c/shop-link"; touch -h -d '10 days ago' "$c/shop-link"
+  run_vmc --apply
+  assert_rc 0
+  assert_gone "$c/shop-link"
+  assert_eq "$(stat -c '%A' "$p/src" "$p/src/main.go" | tr '\n' ' ')" "dr-xr-xr-x -r--r--r-- "
+  assert_exists "$p/src/main.go"
+  chmod u+w "$p/src"
+}
