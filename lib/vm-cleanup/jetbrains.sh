@@ -140,8 +140,9 @@ scan_jetbrains() {
   # A Gateway backend keeps running after the client (or Gateway) is closed, and
   # blocks the index steps. Say which one and how to stop it. The script doesn't
   # stop it itself: that also ends everything in the IDE terminal, Claude Code
-  # sessions included, so the note says what would end.
-  while IFS=$'\t' read -r pid proj age; do
+  # sessions included, so the note says what would end. Only when the (deep)
+  # index steps could run at all: a safe-tier run has no reason to suggest it.
+  (( DEEP || INTERACTIVE )) && while IFS=$'\t' read -r pid proj age; do
     [[ -n $pid ]] && { backend_pids+=("$pid"); backend_info+=("$proj, up $age"); }
   done < <(ide_backends)
   if (( ${#backend_pids[@]} )); then

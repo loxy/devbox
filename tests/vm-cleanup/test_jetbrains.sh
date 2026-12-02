@@ -109,3 +109,15 @@ test_old_versions_skipped_while_an_unknown_ide_runs() {
   assert_out_has "note: previous JetBrains IDE versions skipped: a JetBrains IDE is running whose version can't be told"
   assert_exists .local/share/JetBrains/IntelliJIdea2025.3/plugins/x
 }
+
+# The index steps are deep-tier: a safe-tier run (cron) must not suggest
+# stopping the backend, which would end the Claude sessions in its terminal.
+test_backend_note_only_when_the_index_steps_could_run() {
+  fixture_all; fixture_backend_running
+  run_vmc --apply
+  assert_out_lacks "JetBrains indexes skipped"
+  run_vmc --deep
+  assert_out_has "note: JetBrains indexes skipped"
+  touch "$SB/whiptail-main"; run_vmc -i     # empty answer: nothing selected
+  grep -q 'JetBrains indexes skipped' "$SB/calls" || fail "note missing from the checklist"
+}

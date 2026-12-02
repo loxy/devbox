@@ -29,7 +29,7 @@ in_sandbox() {
     "$SB/sys/bash" -c '
       set -uo pipefail; shopt -s nullglob
       JB_DIST=$HOME/.cache/JetBrains/RemoteDev/dist TMP=$TMPDIR PROJECT_ROOT=$HOME/dev
-      KEEP_IMAGES=() INTERACTIVE=0 CLAUDE_TMP_KEEP_DAYS=3
+      KEEP_IMAGES=() INTERACTIVE=0 DEEP=0 CLAUDE_TMP_KEEP_DAYS=3
       for f in common caches docker claude jetbrains; do source "$1/$f.sh"; done
       source "$SB/hooks.sh"
       ALL_EXES=$(all_exes) IDE_PROCS=$(ide_procs)
