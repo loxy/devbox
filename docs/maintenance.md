@@ -32,7 +32,8 @@ To find what else is big: `ncdu ~` or `sudo ncdu -x /`. Use the arrow keys to mo
 | safe | untagged Docker images | none |
 | safe | Go build/test cache | slower first build |
 | safe | Node compile cache in `/tmp` (one folder per Node version ever run) | slightly slower first start |
-| safe | Claude Code temp folders in `/tmp/claude-<uid>` (scratchpads, task output) with nothing changed for 3 days | idle sessions lose their scratch files |
+| safe | Claude Code temp folders in `/tmp/claude-<uid>` (scratchpads, task output) with nothing changed for 3 days, and empty project folders | idle sessions lose their scratch files: copy anything worth keeping out of a scratchpad |
+| `-i` only | root-owned folders (with content) in those idle temp folders, removed with `sudo`. A Docker container running as root wrote them into a mounted scratchpad (helm, terraform, ruff). Without `-i` the run removes everything else and only reports them | none |
 | safe | JVM crash dumps in `~` (`java_error_in_*.hprof`: IDE out-of-memory heap dumps, several GB each) | none |
 | deep | JetBrains indexes, caches, logs | re-index on next open |
 | deep | old JetBrains backends (keeps the newest per product, and any running one) | none |

@@ -297,14 +297,43 @@ node_cc_dirs=("$node_cc"/*)
 # CLAUDE_TMP_KEEP_DAYS, so sessions still writing there keep theirs.
 claude_tmp=$tmp/claude-$EUID
 claude_stale=()
-for e in "$claude_tmp"/-*/* "$claude_tmp"/[!-]*; do
+for e in "$claude_tmp"/-*/* "$claude_tmp"/[!-]* "$claude_tmp"/-*/; do
+  # Project dirs themselves only when empty (left over from earlier cleanups).
+  [[ $e == */ ]] && { e=${e%/}; [[ -z $(ls -A -- "$e" 2>/dev/null) ]] || continue; }
   [[ -z $(find "$e" -mmin -$((CLAUDE_TMP_KEEP_DAYS * 1440)) -print -quit 2>/dev/null) ]] \
     && claude_stale+=("$e")
 done
-(( ${#claude_stale[@]} )) && add claudetmp safe \
-  "Claude Code temp idle ${CLAUDE_TMP_KEEP_DAYS}d+ (${#claude_stale[@]} entries)" \
-  "$(size "${claude_stale[@]}")" \
-  "rm -rf $(q "${claude_stale[@]}"); rmdir $(q "$claude_tmp")/-*/ 2>/dev/null; true"
+# A Docker container running as root that wrote into a bind-mounted scratchpad
+# (helm, terraform, ruff, ...) leaves root-owned dirs. Non-empty ones can't be
+# removed as the user (root-owned files in the user's own dirs can). The step
+# removes the rest and reports those; -i offers to remove them with sudo, cron
+# runs never use sudo.
+root_left="-type d ! -user $EUID ! -empty -prune"
+claude_root=()
+if (( ${#claude_stale[@]} )); then
+  # shellcheck disable=SC2086  # $root_left is a list of find operators
+  mapfile -t claude_root < <(find "${claude_stale[@]}" $root_left -print 2>/dev/null)
+  sl=$(q "${claude_stale[@]}")
+  add claudetmp safe \
+    "Claude Code temp idle ${CLAUDE_TMP_KEEP_DAYS}d+ (${#claude_stale[@]} entries)" \
+    "$(size "${claude_stale[@]}")" \
+    "chmod -R u+w $sl 2>/dev/null; rm -rf $sl 2>/dev/null
+     rmdir $(printf %q "$claude_tmp")/-*/ 2>/dev/null   # project dirs this emptied
+     if [[ -n \$(find $sl \\( $root_left \\) -o ! -type d -print -quit 2>/dev/null) ]]; then
+       echo '    some of your own files could not be removed' >&2; exit 1
+     fi
+     n=\$(find $sl $root_left -print 2>/dev/null | wc -l)
+     (( n )) && echo \"    left: \$n root-owned dirs (written by Docker containers); vm-cleanup -i removes them with sudo\"
+     exit 0"
+fi
+if (( ${#claude_root[@]} )); then
+  if (( INTERACTIVE )); then
+    add claudetmproot deep "root-owned Claude temp leftovers (sudo)" \
+      "$(size "${claude_root[@]}")" "sudo rm -rf $(q "${claude_root[@]}")"
+  else
+    NOTES+=("${#claude_root[@]} root-owned dirs in idle Claude temp (written by Docker containers, $(size "${claude_root[@]}")): vm-cleanup -i removes them with sudo")
+  fi
+fi
 
 # JVM crash leftovers (IntelliJ OOM heap dumps can be several GB each).
 crash_dumps=(~/java_error_in_*.hprof ~/java_error_in_*.log ~/hs_err_pid*.log)
