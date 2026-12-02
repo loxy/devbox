@@ -72,7 +72,7 @@ picks the pinned Node automatically, then `npm install`.
 
 | Resource | Default | Why |
 |---|---|---|
-| Disk | 60G | A working VM settles around 30 GB of tools and repos; the rest is room for caches, which `vm-cleanup` keeps in check. The size is a cap, not a reservation: Multipass images are thin-provisioned, so the host only pays for data actually written, which usually doesn't shrink back after deletions inside the VM. Start small: disks can grow later (`multipass stop dev && multipass set local.dev.disk=80G`) but never shrink. Grow when `devbox-doctor` keeps warning despite cleanups. |
+| Disk | 60G | A light VM settles around 30 GB of tools and repos; the rest is room for caches, which `vm-cleanup` keeps in check. With several Docker-based projects and parallel Claude Code agents it is about 50 GB even after cleanup, and 60G fills up within days: start with `--disk 100G` or more. The size is a cap, not a reservation: Multipass images are thin-provisioned, so the host only pays for data actually written, which usually doesn't shrink back after deletions inside the VM. Start small: disks can grow later (`multipass stop dev && multipass set local.dev.disk=80G`) but never shrink. Grow when `devbox-doctor` keeps warning despite cleanups. |
 | RAM | 32G | An IDE backend per open project, plus Docker, plus builds |
 | CPUs | 8 | Indexing and builds run in the VM, not on the host |
 

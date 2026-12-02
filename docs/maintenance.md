@@ -40,7 +40,7 @@ To find what else is big: `ncdu ~` or `sudo ncdu -x /`. Use the arrow keys to mo
 | safe | node-gyp headers in `~/.cache/node-gyp` | re-download on next native build |
 | deep | JetBrains indexes, caches, logs | re-index on next open |
 | deep | old JetBrains backends (keeps the newest per product, and any running one) | none |
-| deep | caches and plugins of previous IDE versions (never the version the backend uses) | none |
+| deep | caches and plugins of previous IDE versions (never a version an installed backend or a running IDE uses; skipped while an IDE runs whose version can't be told) | none |
 | deep | Go module cache | modules re-download |
 | deep | mise tool versions no tracked config uses | re-install on demand |
 | deep | Volta Node versions nothing pins | re-download on demand |
@@ -56,7 +56,9 @@ Closing the JetBrains Client, or Gateway itself, does **not** stop the backend: 
 keeps running on the VM (with the project open and indexed, plus 2–4 GB of RAM) so
 that reconnecting is fast. It runs until you stop it. To stop it, use the ⋮ menu
 next to the project in Gateway > **Stop IDE Backend**, or `kill <pid>` in the VM.
-The script's note names the project, how long it has been up and the PID.
+The script's note names the project, how long it has been up and the PID. It
+appears with `--deep` and `-i` only: a safe-tier run (`--apply`, from cron say)
+never touches the indexes, so it has no reason to suggest stopping anything.
 
 **Stopping the backend also ends everything started from the IDE's built-in
 terminal**: shells, dev servers, and Claude Code sessions running there. The note
@@ -119,15 +121,22 @@ These look like caches but aren't. Each was learned the hard way.
 - **Node pins:** each `package.json` under `PROJECT_ROOT` is read separately. If any
   file can't be read, or Volta reports no default Node, the Volta step is skipped
   rather than guessing.
-- **IDE versions:** "newest" isn't the same as "in use". The version folder named in
-  the backend's `product-info.json` is always kept, even when a newer preview folder exists.
+- **IDE versions:** "newest" isn't the same as "in use". The version folders named in
+  the `product-info.json` of every installed backend and every running IDE (Toolbox,
+  `/opt`) are always kept, even when a newer preview folder exists. If an IDE runs
+  whose version can't be told, the step is skipped.
 - **IDE detection** goes by each process's executable (see above), not its command
   line. Otherwise any shell whose command mentions the path (an agent running `grep
   RemoteDev`, for example) looks like a running IDE. Paths are compared resolved,
   so a symlinked `~/.cache` doesn't hide a running backend.
 - **Never waits on a held lock:** the uv step checks the cache lock first instead of
   blocking until a long-running `uvx` exits.
-- Paths are shell-quoted, so names with spaces are safe.
+- **Symlinks:** the Claude Code temp cleanup never follows a symlink out of
+  `/tmp/claude-<uid>`. It removes the link and leaves the target alone.
+- **Paths are never re-parsed by a shell:** steps get them as arrays, so names with
+  spaces or quotes are safe.
+- **Test hooks only in tests:** if `VMC_TEST_HOOKS` is set outside a test sandbox,
+  the script refuses to run rather than trust faked process data.
 
 ## Per-machine config
 
@@ -146,15 +155,19 @@ PROJECT_ROOT=$HOME/dev
 
 ## When cleaning isn't enough
 
-A working VM settles around **30 GB**: OS and Docker images (~9 GB), repos with
+A light VM settles around **30 GB**: OS and Docker images (~9 GB), repos with
 `node_modules` (~7 GB), the IDE backend and data (~6 GB), and toolchains (~5 GB).
-Below that you are deleting tools you'll re-download within a week.
+With several Docker-based projects and Claude Code agents working in parallel,
+expect **about 50 GB** even right after a deep cleanup. One such VM: Docker
+~19 GB, repos ~10 GB, caches and tools ~15 GB, OS ~4 GB. On a 60 GB disk that
+leaves too little room, and builds fill it again within a day. Below these
+figures you are deleting tools you'll re-download within a week.
 
 **10–15 GB free is healthy.** If you keep dropping below that, grow the disk rather
-than cleaning harder:
+than cleaning harder. `multipass list` shows the VM's name (`dev` by default):
 
 ```bash
-multipass stop dev && multipass set local.dev.disk=80G && multipass start dev
+multipass stop dev && multipass set local.dev.disk=100G && multipass start dev
 ```
 
 The size can only grow. The guest filesystem expands automatically on boot.
