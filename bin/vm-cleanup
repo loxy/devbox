@@ -206,41 +206,80 @@ volta_needed() {
   done < <(find "$PROJECT_ROOT" -name node_modules -prune -o -name package.json -print0 2>/dev/null)
 }
 
-# Tagged images no container uses (not even a stopped one), minus KEEP_IMAGES,
-# as "tag<TAB>space freed<TAB>built ago". Never deleted automatically: whether
-# an image can be re-pulled or is still pinned can't be told from local metadata.
-unused_tagged_images() {
-  local keep_ids=()
+# Images no container uses (not even a stopped one), minus KEEP_IMAGES and
+# minus what the "images" step (`image prune`) removes anyway, one row per image:
+# "label<TAB>refs to delete<TAB>search term<TAB>space freed<TAB>built ago<TAB>note".
+# Never deleted automatically: whether an image can be re-pulled or is still
+# pinned can't be told from local metadata.
+#
+# refs = every name of the image. Under the containerd image store a pulled
+# image also keeps a repo@sha256 name next to its tag; deleting only the tag
+# would free nothing. Images with only such digest names (pulled by digest, or
+# left behind when a newer pull took over their tag) are listed as untagged:
+# on that store `image prune` never removes them, on overlay2 it does (and
+# then they count as dangling and are left out here).
+unused_images() {
+  local keep_ids=() skip=() ids=() names=() tags=() digests=() id sz age n note
+  declare -A size_of=() age_of=()
   (( ${#KEEP_IMAGES[@]} )) && mapfile -t keep_ids < <(docker image inspect -f '{{.Id}}' "${KEEP_IMAGES[@]}" 2>/dev/null)
-  docker system df -v --format '{{json .Images}}' 2>/dev/null \
-    | jq -r --args '.[] | select(.Containers == "0" and .Repository != "<none>" and .Tag != "<none>")
+  mapfile -t skip < <(docker images -q --no-trunc -f dangling=true 2>/dev/null)
+  while IFS=$'\t' read -r id sz age; do
+    ids+=("$id"); size_of[$id]=$sz; age_of[$id]=$age
+  done < <(docker system df -v --format '{{json .Images}}' 2>/dev/null \
+    | jq -r --args '.[] | select(.Containers == "0")
         | select(.ID as $id | $ARGS.positional | index($id) | not)
-        | [.Repository + ":" + .Tag, .UniqueSize, .CreatedSince] | @tsv' "${keep_ids[@]}"
+        | [.ID, .UniqueSize, .CreatedSince] | @tsv' "${keep_ids[@]}" "${skip[@]}")
+  (( ${#ids[@]} )) || return 0
+  docker image inspect -f '{{.Id}}{{range .RepoTags}} {{.}}{{end}}{{range .RepoDigests}} {{.}}{{end}}' \
+      "${ids[@]}" 2>/dev/null \
+    | while read -r id names_line; do
+        [[ -n ${size_of[$id]:-} ]] || continue
+        read -ra names <<<"$names_line"
+        mapfile -t names < <(printf '%s\n' "${names[@]}" | grep . | sort -u)
+        tags=() digests=()
+        for n in "${names[@]}"; do [[ $n == *@* ]] && digests+=("$n") || tags+=("$n"); done
+        if (( ${#tags[@]} )); then
+          note=; (( ${#tags[@]} > 1 )) && note="+$(( ${#tags[@]} - 1 )) more tags"
+          printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${tags[0]}" "${names[*]}" "${tags[0]}" \
+            "${size_of[$id]}" "${age_of[$id]}" "$note"
+        elif (( ${#digests[@]} )); then
+          printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${digests[0]%%@*}@${id:7:12}" "${names[*]}" \
+            "${digests[0]#*@}" "${size_of[$id]}" "${age_of[$id]}" untagged
+        fi
+      done
 }
 
-# Second checklist for -i, nothing ticked; prints the tags the user ticked.
+# Second checklist for -i, nothing ticked; prints the refs to delete, one per line.
 pick_images() {
-  local rows=() refs=() items=() row t sz age mark w=20 cols lines choice
-  mapfile -t rows < <(unused_tagged_images | sort -t $'\t' -k2,2hr)
+  local rows=() found=() items=() row label refs needle sz age note mark w=20 cols lines choice
+  declare -A refs_of=()
+  mapfile -t rows < <(unused_images | sort -t $'\t' -k4,4hr)
   (( ${#rows[@]} )) || return 0
-  # One grep over the projects marks tags they mention (compose files, scripts, docs).
-  mapfile -t refs < <(printf '%s\n' "${rows[@]}" | cut -f1 \
+  # One grep over the projects marks images they mention (compose files, scripts, docs).
+  mapfile -t found < <(printf '%s\n' "${rows[@]}" | cut -f3 \
     | grep -rhoIF --exclude-dir={node_modules,.git,vendor} -f - "$PROJECT_ROOT" 2>/dev/null | sort -u)
   for row in "${rows[@]}"; do
-    IFS=$'\t' read -r t sz age <<<"$row"
-    mark=; printf '%s\n' "${refs[@]}" | grep -qxF -- "$t" && mark="used in ${PROJECT_ROOT/#"$HOME"/\~}"
-    items+=("$t" "$(printf '%9s  built %-14s %s' "$sz" "$age" "$mark")" OFF)
-    (( ${#t} > w )) && w=${#t}
+    IFS=$'\t' read -r label refs needle sz age note <<<"$row"
+    refs_of[$label]=$refs
+    mark=$note
+    printf '%s\n' "${found[@]}" | grep -qxF -- "$needle" && mark+="${mark:+, }used in ${PROJECT_ROOT/#"$HOME"/\~}"
+    items+=("$label" "$(printf '%9s  built %-14s %s' "$sz" "$age" "$mark")" OFF)
+    (( ${#label} > w )) && w=${#label}
   done
   cols=$(tput cols 2>/dev/null || echo 80) lines=$(tput lines 2>/dev/null || echo 24)
   (( w += 56, w > cols )) && w=$cols
   (( lines < 16 )) && lines=16
-  choice=$(whiptail --title "vm-cleanup: tagged Docker images" \
+  choice=$(whiptail --title "vm-cleanup: Docker images" \
              --ok-button "Delete ticked" --cancel-button Skip --checklist \
-             "Tick images to delete. Size = space freed if no other tag shares the image.
-Not listed: images a container uses, KEEP_IMAGES. Locally built ones can't be re-pulled!" \
-             "$lines" "$w" $(( lines - 9 )) "${items[@]}" 3>&1 1>&2 2>&3) || return 0
-  tr -d '"' <<<"$choice" | tr ' ' '\n' | grep .
+             "Tick images to delete; each goes with all its names (tags + digests).
+Size = space freed, minus layers shared with other images. untagged = older
+pull of a tag, or pulled by digest. Locally built ones can't be re-pulled!
+Not listed: images a container uses, KEEP_IMAGES." \
+             "$lines" "$w" $(( lines - 11 )) "${items[@]}" 3>&1 1>&2 2>&3) || return 0
+  for label in $(tr -d '"' <<<"$choice"); do
+    # shellcheck disable=SC2086  # split on purpose: an image may have several digest names
+    [[ -n ${refs_of[$label]:-} ]] && printf '%s\n' ${refs_of[$label]}
+  done
 }
 
 # --- step registry ----------------------------------------------------------
@@ -275,7 +314,7 @@ if have docker; then
   fi
   # Dangling (untagged) images only. Never `image prune -a`: it deletes every
   # image without a running container, incl. locally-built ones that can't be re-pulled.
-  add images safe "untagged Docker images" \
+  add images safe "dangling Docker images" \
     "$(docker images -qf dangling=true | wc -l) images" "docker image prune -f"
 fi
 
@@ -412,12 +451,12 @@ fi
 
 if have docker; then
   if have jq; then
-    n_tagged=$(unused_tagged_images | wc -l)
+    n_tagged=$(unused_images | wc -l)
     if (( INTERACTIVE )); then
-      (( n_tagged )) && add tagged deep "tagged Docker images (pick on next screen)" \
+      (( n_tagged )) && add tagged deep "Docker images (pick on next screen)" \
         "$n_tagged unused" ":"     # command is set once images are ticked
     elif (( n_tagged )); then
-      NOTES+=("$n_tagged tagged Docker images no container uses: vm-cleanup -i lets you pick")
+      NOTES+=("$n_tagged Docker images no container uses: vm-cleanup -i lets you pick")
     fi
   fi
   # all=false: only anonymous (64-hex) volumes, on any Docker version; named stay.
@@ -455,8 +494,13 @@ if (( INTERACTIVE )); then
     ticked=$(pick_images)
     mapfile -t tags <<<"$ticked"; [[ -n $ticked ]] || tags=()
     if (( ${#tags[@]} )); then
-      S_DESC[i]="tagged Docker images you ticked (${#tags[@]})"
-      S_CMD[i]="docker rmi $(q "${tags[@]}")"
+      S_DESC[i]="Docker images you ticked (${#tags[@]})"
+      # One rmi per name: removing one name can take the whole image along
+      # (overlay2), so a later name being gone already is not a failure.
+      S_CMD[i]="rc=0; for r in $(q "${tags[@]}"); do
+        out=\$(docker rmi \"\$r\" 2>&1) && echo \"\$out\" && continue
+        [[ \$out == *'No such image'* ]] || { echo \"\$out\" >&2; rc=1; }
+      done; exit \$rc"
     else
       unset 'SELECTED[s]'
     fi

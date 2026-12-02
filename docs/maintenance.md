@@ -9,7 +9,7 @@ which look-alike folders it must never delete.
 
 ```bash
 vm-cleanup                  # dry run: what would go, with sizes
-vm-cleanup -i               # checklist; safe steps pre-ticked, tagged images and backend stop on request
+vm-cleanup -i               # checklist; safe steps pre-ticked, images and backend stop on request
 vm-cleanup --apply          # safe tier
 vm-cleanup --apply --deep   # + deep tier
 ```
@@ -29,7 +29,7 @@ To find what else is big: `ncdu ~` or `sudo ncdu -x /`. Use the arrow keys to mo
 | safe | npm/npx caches (including the legacy `~/.npm/content-v2` that `npm cache clean` ignores) | re-download on next install |
 | safe | BuildKit cache older than 7 days (default builder, even when another builder is selected) | slower first rebuild |
 | safe | extra buildx builder capped at 2 GB (if `CROSSBUILDER` is set) | slower first rebuild |
-| safe | untagged Docker images | none |
+| safe | dangling Docker images (no name at all) | none |
 | safe | Go build/test cache | slower first build |
 | safe | Node compile cache in `/tmp` (one folder per Node version ever run) | slightly slower first start |
 | safe | Claude Code temp folders in `/tmp/claude-<uid>` (scratchpads, task output) with nothing changed for 3 days, and empty project folders | idle sessions lose their scratch files: copy anything worth keeping out of a scratchpad |
@@ -42,7 +42,7 @@ To find what else is big: `ncdu ~` or `sudo ncdu -x /`. Use the arrow keys to mo
 | deep | mise tool versions no tracked config uses | re-install on demand |
 | deep | Volta Node versions nothing pins | re-download on demand |
 | `-i` only | stop a leftover JetBrains backend (see below), so the index steps can run | next connect starts the backend again; **everything running in the IDE terminal ends too**, Claude sessions included |
-| `-i` only | tagged Docker images you tick in a second checklist (see below) | re-pull on next use; locally built images are gone |
+| `-i` only | Docker images you tick in a second checklist (see below) | re-pull on next use; locally built images are gone |
 | deep | unused anonymous Docker volumes | data in volumes no container references |
 
 ### JetBrains backend still running
@@ -70,19 +70,30 @@ folder, and a JVM running `com.intellij.idea.Main`. Gradle and Kotlin daemons th
 use the IDE's bundled Java don't count. They outlive the IDE by hours and would
 block the index steps for nothing.
 
-### Tagged Docker images
+### Docker images
 
 Old image versions are often the biggest item (`docker system df` shows them as
 reclaimable), but no rule can tell from local data which ones are safe to drop:
 under the containerd image store, locally built images look just like pulled ones,
 and an "older" tag may be a version a project still pins. So the script never
-picks them. In `vm-cleanup -i`, ticking "tagged Docker images" opens a second
-checklist with nothing ticked. It lists every tagged image that no container uses
+picks them. In `vm-cleanup -i`, ticking "Docker images" opens a second
+checklist with nothing ticked. It lists every named image that no container uses
 (not even a stopped one), minus `KEEP_IMAGES`, largest first, with:
 
-- the space it frees (shared layers not counted; if another tag names the same image, deleting this one only removes the name)
+- the space it frees (layers shared with other images not counted). Ticking an
+  image deletes it under all its names: its tags and, under the containerd image
+  store, the `repo@sha256:…` name a pull adds next to the tag. Deleting only the
+  tag would leave the image on disk. `+N more tags` warns that other tags go with it.
 - its build age (not when you pulled it)
-- `used in ~/dev` if a file under `PROJECT_ROOT` mentions the exact `repo:tag`
+- `untagged` for images that only have a `repo@sha256:…` name: pulled by digest, or
+  left behind when a newer pull of the same tag replaced them. Under the containerd
+  image store `docker image prune` never removes these, because the digest name
+  still points at them. They show up as `<none>` in `docker system df` but not in
+  `docker images -f dangling=true`, and can be large (a 2 GB base image, for
+  example). Under the classic overlay2 store they count as dangling: the prune step
+  removes them, so the list leaves them out.
+- `used in ~/dev` if a file under `PROJECT_ROOT` mentions the exact `repo:tag` (or
+  the digest, for untagged ones)
 
 `Skip` leaves all images alone and runs the other ticked steps. Without `-i`, the
 run only notes how many such images exist.
