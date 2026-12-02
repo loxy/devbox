@@ -52,12 +52,17 @@ JB_DIST=$HOME/.cache/JetBrains/RemoteDev/dist
 size() { local p=() x; for x in "$@"; do [[ -e $x ]] && p+=("$x"); done; (( ${#p[@]} )) || return 0; du -xsch "${p[@]}" 2>/dev/null | tail -1 | cut -f1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 q() { printf '%q ' "$@"; }    # shell-quote paths baked into step commands
+# Process access goes through these four functions only, so tests can replace
+# them (see VMC_TEST_HOOKS below) and never see or touch real processes.
 # Executables of the user's running processes as "pid exe". These are resolved
 # paths (what the kernel reports), so compare them with resolved paths only.
 all_exes() {
   local p=(/proc/[0-9]*/exe)
   find "${p[@]}" -maxdepth 0 -printf '%h %l\n' 2>/dev/null | sed 's|^/proc/||; s| (deleted)$||'
 }
+proc_info() { ps -o ppid=,etime=,args= -p "$1" 2>/dev/null; }    # "ppid etime args"
+proc_tree() { ps -eo pid=,ppid=,comm=; }                         # "pid ppid comm" per process
+proc_cmdline() { tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null; }
 # Is the exe (2nd field) of some line in $2 exactly $1? Exact, so 2.1.1 ≠ 2.1.10.
 exe_running() { cut -d' ' -f2- <<<"$2" | grep -qxF -- "$1"; }
 
@@ -77,8 +82,7 @@ ide_procs() {
     base=${exe##*/}
     case $base in
       remote-dev-server|idea) echo "$pid $exe" ;;
-      java) tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null \
-              | grep -q 'com\.intellij\.idea\.Main' && echo "$pid $exe" ;;
+      java) proc_cmdline "$pid" | grep -q 'com\.intellij\.idea\.Main' && echo "$pid $exe" ;;
       *) [[ $exe == "$dist"/* ]] && echo "$pid $exe" ;;
     esac
   done < <(all_exes)
@@ -89,7 +93,7 @@ ide_backends() {
   local procs pid ppid etime args proj
   procs=$(ide_procs)
   while read -r pid _; do
-    read -r ppid etime args < <(ps -o ppid=,etime=,args= -p "$pid" 2>/dev/null) || continue
+    read -r ppid etime args < <(proc_info "$pid") || continue
     grep -q "^$ppid " <<<"$procs" && continue
     proj=; [[ $args =~ \ run\ ([^ ]+) ]] && { proj=${BASH_REMATCH[1]%/}; proj=${proj##*/}; }
     case $etime in
@@ -108,7 +112,7 @@ ide_dependents() {
   local pid ppid comm a under n_claude=0 n_sh=0 out=()
   declare -A parent=() name=() is_ide=()
   while read -r pid _; do [[ -n $pid ]] && is_ide[$pid]=1; done <<<"$(ide_procs)"
-  while read -r pid ppid comm; do parent[$pid]=$ppid; name[$pid]=$comm; done < <(ps -eo pid=,ppid=,comm=)
+  while read -r pid ppid comm; do parent[$pid]=$ppid; name[$pid]=$comm; done < <(proc_tree)
   for pid in "${!parent[@]}"; do
     [[ -n ${is_ide[$pid]:-} ]] && continue
     case ${name[$pid]} in claude|bash|zsh|fish|sh|dash) ;; *) continue ;; esac
@@ -131,6 +135,10 @@ ide_dependents() {
   return 0
 }
 used() { df -h / | awk 'NR==2{print $3" used, "$4" free ("$5")"}'; }
+
+# Tests only: a file that replaces functions above (process access, ...).
+# shellcheck source=/dev/null
+[[ -n ${VMC_TEST_HOOKS:-} ]] && source "$VMC_TEST_HOOKS"
 
 # Data dirs (e.g. IntelliJIdea2026.1) the installed remote backends run on.
 declare -A JB_ACTIVE=()
