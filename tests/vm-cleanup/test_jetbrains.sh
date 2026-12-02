@@ -89,3 +89,23 @@ test_ide_connecting_mid_run_skips_index_steps() {
     || fail "index step not skipped" "$(_out_tail)"
   assert_exists .cache/JetBrains/IntelliJIdea2026.3/index .cache/JetBrains/RemoteDev/dist/b_idea-2026.2
 }
+
+# An IDE installed outside the Gateway dist (Toolbox, /opt) on an older version:
+# its caches and plugins must survive while it runs.
+test_old_versions_keep_a_running_local_ide() {
+  fixture_jetbrains
+  mkdir -p "$SB/opt/idea/bin"
+  echo '{"productCode":"IU","dataDirectoryName":"IntelliJIdea2025.3"}' >"$SB/opt/idea/product-info.json"
+  echo "20 1 $SB/opt/idea/bin/idea idea 1:00 idea" | fake_procs
+  run_vmc --apply --deep
+  assert_out_lacks "previous JetBrains IDE versions"
+  assert_exists .cache/JetBrains/IntelliJIdea2025.3 .local/share/JetBrains/IntelliJIdea2025.3/plugins/x
+}
+
+test_old_versions_skipped_while_an_unknown_ide_runs() {
+  fixture_jetbrains
+  echo "30 1 /opt/jdk/bin/java java 1:00 java -cp x com.intellij.idea.Main" | fake_procs
+  run_vmc --apply --deep
+  assert_out_has "note: previous JetBrains IDE versions skipped: a JetBrains IDE is running whose version can't be told"
+  assert_exists .local/share/JetBrains/IntelliJIdea2025.3/plugins/x
+}

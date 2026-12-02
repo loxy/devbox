@@ -105,15 +105,37 @@ old_jetbrains_dists() {
   done < <(ls -dt "$JB_DIST"/*/ 2>/dev/null)
 }
 
+# Data dirs of IDEs running from outside the Gateway dist (Toolbox, /opt), one
+# per line. Their launcher (or bundled JBR) sits under the IDE home, next to
+# product-info.json. Prints "?" for a running IDE whose data dir can't be told,
+# e.g. a JVM started some other way.
+other_ide_data_dirs() {
+  local dist pid exe home name
+  dist=$(readlink -f -- "$JB_DIST" 2>/dev/null) || dist=$JB_DIST
+  while read -r pid exe; do
+    [[ -n $pid && $exe != "$dist"/* ]] || continue
+    name=
+    for home in "${exe%/jbr/bin/*}" "${exe%/bin/*}"; do
+      [[ $home != "$exe" && -f $home/product-info.json ]] || continue
+      name=$(jq -r '.dataDirectoryName // empty' "$home/product-info.json" 2>/dev/null) && break
+    done
+    echo "${name:-?}"
+  done <<<"$IDE_PROCS"
+}
+
 scan_jetbrains() {
-  local infos=() name pid proj age backend_info=() backend_pids=() deps
-  # Data dirs (e.g. IntelliJIdea2026.1) the installed remote backends run on.
+  local infos=() name pid proj age backend_info=() backend_pids=() deps unknown_ide=0
+  # Data dirs (e.g. IntelliJIdea2026.1) the installed remote backends run on,
+  # and those of IDEs running from elsewhere.
   declare -gA JB_ACTIVE=()
   infos=("$JB_DIST"/*/product-info.json)
   if (( ${#infos[@]} )) && have jq; then
     while IFS= read -r name; do [[ -n $name ]] && JB_ACTIVE[$name]=1; done \
       < <(jq -r '.dataDirectoryName // empty' "${infos[@]}" 2>/dev/null)
   fi
+  while IFS= read -r name; do
+    if [[ $name == "?" ]] || ! have jq; then unknown_ide=1; else JB_ACTIVE[$name]=1; fi
+  done < <(other_ide_data_dirs)
 
   # A Gateway backend keeps running after the client (or Gateway) is closed, and
   # blocks the index steps. Say which one and how to stop it. The script doesn't
@@ -141,8 +163,13 @@ scan_jetbrains() {
     fi
   fi
 
-  # Caches/plugins of previous IDE versions. The backend's own data dir is
-  # excluded, so this is safe while connected.
+  # Caches/plugins of previous IDE versions. The data dirs of installed backends
+  # and running IDEs are excluded, so this is safe while connected. Not with an
+  # IDE running whose data dir is unknown: it might be one of the "previous".
+  if (( unknown_ide )); then
+    note "previous JetBrains IDE versions skipped: a JetBrains IDE is running whose version can't be told"
+    return 0
+  fi
   mapfile -t JB_OLD_VERSIONS < <(old_jetbrains_versions ~/.cache/JetBrains ~/.local/share/JetBrains)
   (( ${#JB_OLD_VERSIONS[@]} )) && add jbold deep "previous JetBrains IDE versions (caches + plugins)" \
     "$(size "${JB_OLD_VERSIONS[@]}")"
