@@ -7,7 +7,7 @@ used() { df -h / | awk 'NR==2{print $3" used, "$4" free ("$5")"}'; }
 has_terminal() { [[ -t 0 && -t 1 ]]; }
 
 # Process access goes through these four functions only, so tests can replace
-# them (see VMC_TEST_HOOKS below) and never see or touch real processes.
+# them (see VMC_TEST_HOOKS in bin/vm-cleanup) and never see real processes.
 # Executables of the user's running processes as "pid exe". These are resolved
 # paths (what the kernel reports), so compare them with resolved paths only.
 all_exes() {

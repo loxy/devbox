@@ -127,3 +127,25 @@ test_interactive_marks_safe_tier_preselected() {
   grep -q 'npm npm + npx caches .* ON buildkit' "$SB/calls" || fail "npm not ON"
   grep -q 'gomod Go module cache (re-downloads on next build) .* OFF' "$SB/calls" || fail "gomod not OFF"
 }
+
+# A copied (not linked) script has no modules next to it: say so and stop.
+test_missing_modules_fail_clearly() {
+  mkdir -p "$SB/copy"; cp "$VMC" "$SB/copy/vm-cleanup"
+  VMC=$SB/copy/vm-cleanup run_vmc
+  assert_rc 2
+  assert_out_has "vm-cleanup: can't load"
+  assert_out_lacks "command not found"
+}
+
+# Hooks replace process access. Outside a sandbox (HOME not next to the hooks
+# file) a stray VMC_TEST_HOOKS would blind the IDE checks: refuse to run.
+test_test_hooks_refused_outside_a_sandbox() {
+  fixture_caches
+  mkdir -p "$SB/elsewhere"; cp "$SB/hooks.sh" "$SB/elsewhere/hooks.sh"
+  env -i HOME="$SB/home" TMPDIR="$SB/tmp" PATH="$SB/stubs:$SB/sys" SB="$SB" \
+    VMC_TEST_HOOKS="$SB/elsewhere/hooks.sh" "$SB/sys/bash" "$VMC" --apply >"$SB/out" 2>&1
+  echo $? >"$SB/rc"
+  assert_rc 2
+  assert_out_has "VMC_TEST_HOOKS is set outside a test sandbox"
+  assert_exists .npm/_cacache
+}

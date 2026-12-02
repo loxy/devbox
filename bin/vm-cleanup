@@ -54,20 +54,28 @@ TMP=${TMPDIR:-/tmp}
 # Steps live in lib/vm-cleanup, next to bin/ in the repo (bin/ is linked into
 # ~/.local/bin, so resolve the link first).
 LIB_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/vm-cleanup
+missing() { echo "vm-cleanup: can't load $LIB_DIR/$1 (link the script from the devbox repo, don't copy it)" >&2; exit 2; }
 # shellcheck source=../lib/vm-cleanup/common.sh
-source "$LIB_DIR/common.sh"
+source "$LIB_DIR/common.sh" || missing common.sh
 # shellcheck source=../lib/vm-cleanup/caches.sh
-source "$LIB_DIR/caches.sh"
+source "$LIB_DIR/caches.sh" || missing caches.sh
 # shellcheck source=../lib/vm-cleanup/docker.sh
-source "$LIB_DIR/docker.sh"
+source "$LIB_DIR/docker.sh" || missing docker.sh
 # shellcheck source=../lib/vm-cleanup/claude.sh
-source "$LIB_DIR/claude.sh"
+source "$LIB_DIR/claude.sh" || missing claude.sh
 # shellcheck source=../lib/vm-cleanup/jetbrains.sh
-source "$LIB_DIR/jetbrains.sh"
+source "$LIB_DIR/jetbrains.sh" || missing jetbrains.sh
 
-# Tests only: a file that replaces functions above (process access, ...).
-# shellcheck source=/dev/null
-[[ -n ${VMC_TEST_HOOKS:-} ]] && source "$VMC_TEST_HOOKS"
+# Tests only: a file that replaces functions (process access, ...). Honored only
+# inside a test sandbox, where HOME lies next to the file. Anywhere else a stray
+# VMC_TEST_HOOKS would blind the IDE and process checks, so refuse to run.
+if [[ -n ${VMC_TEST_HOOKS:-} ]]; then
+  if [[ $HOME != "$(dirname "$VMC_TEST_HOOKS")"/* ]]; then
+    echo "VMC_TEST_HOOKS is set outside a test sandbox; unset it" >&2; exit 2
+  fi
+  # shellcheck source=/dev/null
+  source "$VMC_TEST_HOOKS"
+fi
 
 # === scan =====================================================================
 
