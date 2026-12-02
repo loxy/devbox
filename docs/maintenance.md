@@ -158,3 +158,46 @@ multipass stop dev && multipass set local.dev.disk=80G && multipass start dev
 ```
 
 The size can only grow. The guest filesystem expands automatically on boot.
+
+## Changing vm-cleanup
+
+`bin/vm-cleanup` handles the arguments, the config, the order of steps, the
+checklist, the run loop, the health check and the report. The steps live in
+`lib/vm-cleanup/`, one module per area:
+
+| Module | Steps |
+|---|---|
+| `common.sh` | helpers, process access, the step registry |
+| `caches.sh` | npm, Go, Node compile cache, JVM crash dumps, uv, node-gyp, mise, Volta |
+| `docker.sh` | BuildKit, dangling images, the image picker, anonymous volumes |
+| `claude.sh` | Claude Code temp folders and old versions |
+| `jetbrains.sh` | IDE detection, indexes, old backends and IDE versions |
+
+A step is two functions. `scan_<area>` decides whether it applies and registers
+it with `add <id> <safe|deep> <description> <size hint>`, filling the arrays the
+step will work on. `run_<id>` does the work. It runs in a subshell, so it may
+`cd`, and a non-zero status counts as a failed step. To add a step, write both
+functions and put the scan into the list in `bin/vm-cleanup`. That list sets the
+order in the checklist and in a run.
+
+All access to processes goes through four functions in `common.sh` (`all_exes`,
+`proc_info`, `proc_tree`, `proc_cmdline`). Read running processes only through
+them, so the tests can fake them.
+
+### Tests
+
+```bash
+tests/run.sh            # all tests, then shellcheck (if installed, or via Docker)
+tests/run.sh uv         # only tests whose name contains "uv"
+```
+
+Each test runs `vm-cleanup` in its own sandbox (`tests/lib/sandbox.sh`). The sandbox
+has a fake home and temp folder and a cleared environment. `PATH` holds only stub
+commands (`docker`, `npm`, `uv`, `sudo`, `whiptail`, …) that log their calls,
+plus harmless system tools. Processes come from a table, through `VMC_TEST_HOOKS`.
+So a test can't delete real files, run real tools or see or signal real processes,
+however wrong the code under test is. One test also needs Docker, to create
+root-owned files; without Docker it is skipped.
+
+Never test against real processes: an earlier manual test of a step that stopped
+the IDE backend killed a running Claude Code session in the IDE terminal.
