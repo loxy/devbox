@@ -67,7 +67,8 @@ unused_images() {
       done
 }
 
-# Second checklist for -i, nothing ticked; prints the refs to delete, one per line.
+# Second checklist for -i, nothing ticked; prints one line per ticked image:
+# all its names, space-separated.
 pick_images() {
   local rows=() found=() items=() row label refs needle sz age note mark w=20 cols lines choice
   declare -A refs_of=()
@@ -95,9 +96,9 @@ pull of a tag, or pulled by digest. Locally built ones can't be re-pulled!
 Not listed: images a container uses, KEEP_IMAGES." \
              "$lines" "$w" $(( lines - 11 )) "${items[@]}" 3>&1 1>&2 2>&3) || return 0
   for label in $(tr -d '"' <<<"$choice"); do
-    # shellcheck disable=SC2086  # split on purpose: an image may have several digest names
-    [[ -n ${refs_of[$label]:-} ]] && printf '%s\n' ${refs_of[$label]}
+    [[ -n ${refs_of[$label]:-} ]] && echo "${refs_of[$label]}"
   done
+  return 0
 }
 
 # Images are picked in -i only, on a second screen (see pick_tagged_images);
@@ -117,14 +118,16 @@ scan_docker_images() {
   add volumes deep "unused anonymous Docker volumes" \
     "$(docker volume ls -qf dangling=true | grep -cE '^[0-9a-f]{64}$') volumes"
 }
-# After the main checklist: let the user tick images. Sets TAGGED_REFS and
-# returns 1 when nothing was ticked.
+# After the main checklist: let the user tick images. Sets TAGGED_COUNT (images)
+# and TAGGED_REFS (all their names); returns 1 when nothing was ticked.
 pick_tagged_images() {
-  local ticked
+  local ticked images=()
   # Command substitution, not <(…): whiptail needs the terminal on stdin.
   ticked=$(pick_images)
-  mapfile -t TAGGED_REFS <<<"$ticked"; [[ -n $ticked ]] || TAGGED_REFS=()
-  (( ${#TAGGED_REFS[@]} ))
+  mapfile -t images <<<"$ticked"; [[ -n $ticked ]] || images=()
+  TAGGED_COUNT=${#images[@]}
+  read -ra TAGGED_REFS <<<"${images[*]}"
+  (( TAGGED_COUNT ))
 }
 # One rmi per name: removing one name can take the whole image along
 # (overlay2), so a later name being gone already is not a failure.

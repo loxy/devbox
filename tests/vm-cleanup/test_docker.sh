@@ -51,7 +51,7 @@ test_picker_deletes_ticked_images_under_all_names() {
   echo "app:1 base@bbbb00000000" >"$SB/whiptail-images"
   run_vmc -i
   assert_rc 0
-  assert_out_has "==> Docker images you ticked (3)"
+  assert_out_has "==> Docker images you ticked (2)"        # images, not names (3)
   assert_called "docker rmi app:1"
   assert_called "docker rmi app@sha256:a1a1"
   assert_called "docker rmi base@sha256:b2b2"

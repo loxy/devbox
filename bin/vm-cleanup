@@ -107,7 +107,7 @@ if (( INTERACTIVE )); then
     i=${SELECTED[s]}
     [[ ${S_ID[i]} == tagged ]] || continue
     if pick_tagged_images; then
-      S_DESC[i]="Docker images you ticked (${#TAGGED_REFS[@]})"
+      S_DESC[i]="Docker images you ticked (${TAGGED_COUNT})"
     else
       unset 'SELECTED[s]'
     fi
