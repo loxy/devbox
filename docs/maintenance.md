@@ -9,7 +9,7 @@ which look-alike folders it must never delete.
 
 ```bash
 vm-cleanup                  # dry run: what would go, with sizes
-vm-cleanup -i               # checklist; safe steps pre-ticked, images and backend stop on request
+vm-cleanup -i               # checklist; safe steps pre-ticked, Docker images on request
 vm-cleanup --apply          # safe tier
 vm-cleanup --apply --deep   # + deep tier
 ```
@@ -44,7 +44,6 @@ To find what else is big: `ncdu ~` or `sudo ncdu -x /`. Use the arrow keys to mo
 | deep | Go module cache | modules re-download |
 | deep | mise tool versions no tracked config uses | re-install on demand |
 | deep | Volta Node versions nothing pins | re-download on demand |
-| `-i` only | stop a leftover JetBrains backend (see below), so the index steps can run | next connect starts the backend again; **everything running in the IDE terminal ends too**, Claude sessions included |
 | `-i` only | Docker images you tick in a second checklist (see below) | re-pull on next use; locally built images are gone |
 | deep | unused anonymous Docker volumes | data in volumes no container references |
 
@@ -58,14 +57,13 @@ keeps running on the VM (with the project open and indexed, plus 2–4 GB of RAM
 that reconnecting is fast. It runs until you stop it. To stop it, use the ⋮ menu
 next to the project in Gateway > **Stop IDE Backend**, or `kill <pid>` in the VM.
 The script's note names the project, how long it has been up and the PID.
-`vm-cleanup -i` offers it as an unticked step `stopide`. When ticked, it runs before
-the index steps and waits up to 60 s for the backend and its helpers to exit.
 
 **Stopping the backend also ends everything started from the IDE's built-in
 terminal**: shells, dev servers, and Claude Code sessions running there. The note
-and the checklist say what would end (for example "2 Claude sessions, 3 terminal
-shells"). A killed Claude session can be continued with `claude --resume` in its
-project, but whatever it was doing at that moment is cut off.
+says what would end (for example "2 Claude sessions, 3 terminal shells"). A killed
+Claude session can be continued with `claude --resume` in its project, but
+whatever it was doing at that moment is cut off. That's why the script never
+stops the backend itself.
 
 What counts as a running IDE: a `remote-dev-server` or `idea` launcher wherever it is
 installed (Gateway, Toolbox, `/opt`), anything else run from the Gateway backend

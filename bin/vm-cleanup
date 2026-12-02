@@ -4,8 +4,7 @@
 #
 #   vm-cleanup            dry run: show what would be cleaned
 #   vm-cleanup -i         interactive checklist (safe steps pre-selected); also
-#                         offers to stop a leftover JetBrains backend and to
-#                         delete Docker images you pick
+#                         lets you pick Docker images to delete
 #   vm-cleanup --apply    clean caches (safe tier)
 #   vm-cleanup --apply --deep
 #                         also JetBrains indexes + old IDE versions, Go module
@@ -23,7 +22,7 @@ for arg in "$@"; do
     --apply) APPLY=1 ;;
     --deep)  DEEP=1 ;;
     -i|--interactive) INTERACTIVE=1 ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -131,18 +130,6 @@ ide_dependents() {
   (( ${#out[@]} )) && echo "${out[0]}"
   return 0
 }
-# The -i stopide step. PIDs are looked up now, not when the menu was built
-# (the IDE may have exited and its PID been reused), and it waits until no IDE
-# process is left. Exported, because steps run in `bash -c`.
-stop_ide() {
-  local pids
-  mapfile -t pids < <(ide_backends | cut -f1)
-  (( ${#pids[@]} )) && kill "${pids[@]}" 2>/dev/null
-  for _ in {1..60}; do ide_running || return 0; sleep 1; done
-  echo "    still running after 60s" >&2; return 1
-}
-export -f all_exes ide_procs ide_running ide_backends stop_ide
-export JB_DIST
 used() { df -h / | awk 'NR==2{print $3" used, "$4" free ("$5")"}'; }
 
 # Data dirs (e.g. IntelliJIdea2026.1) the installed remote backends run on.
@@ -427,26 +414,19 @@ fi
   "$(size ~/.cache/node-gyp)" 'rm -rf "$HOME"/.cache/node-gyp'
 
 # A Gateway backend keeps running after the client (or Gateway) is closed, and
-# blocks the index steps. -i offers to stop it; otherwise say how.
+# blocks the index steps. Say which one and how to stop it. The script doesn't
+# stop it itself: that also ends everything in the IDE terminal, Claude Code
+# sessions included, so the note says what would end.
 backend_info=() backend_pids=()
 while IFS=$'\t' read -r pid proj age; do
   [[ -n $pid ]] && { backend_pids+=("$pid"); backend_info+=("$proj, up $age"); }
 done < <(ide_backends)
 if (( ${#backend_pids[@]} )); then
-  # Stopping it also ends everything in its terminal, Claude sessions included.
   ide_deps=$(ide_dependents)
-  if (( INTERACTIVE )); then
-    add stopide deep "stop JetBrains backend: ${backend_info[*]}" \
-      "${ide_deps:+⚠ see note}${ide_deps:-pid ${backend_pids[*]}}" stop_ide
-    [[ -n $ide_deps ]] && NOTES+=("stopide also ends what runs in the IDE terminal: $ide_deps")
-  else
-    NOTES+=("JetBrains indexes skipped: backend still running (${backend_info[*]}), closing Gateway doesn't stop it. Stop it via Gateway ⋮ > Stop IDE Backend, kill ${backend_pids[*]}, or vm-cleanup -i${ide_deps:+ (this also ends what runs in its terminal: $ide_deps)}")
-  fi
+  NOTES+=("JetBrains indexes skipped: backend still running (${backend_info[*]}), closing Gateway doesn't stop it. Stop it via Gateway ⋮ > Stop IDE Backend or kill ${backend_pids[*]}${ide_deps:+, which also ends what runs in its terminal: $ide_deps}")
 fi
 
-# In -i the index steps are offered even with a backend up: they run only if it
-# is stopped by then (stopide comes first), and are skipped otherwise.
-if [[ -z $IDE_PROCS ]] || (( INTERACTIVE )); then
+if [[ -z $IDE_PROCS ]]; then
   # Indexes/caches only. RemoteDev/dist is the downloaded IDE backend itself
   # (deleting it forces a full re-download); LocalHistory is user data.
   jb_targets=(~/.cache/JetBrains/*/{index,caches,vcs-log,log})
@@ -571,9 +551,7 @@ for i in "${SELECTED[@]}"; do
   if (( APPLY )); then
     # The IDE may have connected since the menu was built.
     if [[ $NEEDS_IDE_OFF == *" ${S_ID[i]} "* ]] && ide_running; then
-      if (( INTERACTIVE )); then hint="tick stopide to stop it first"
-      else hint="stop it via Gateway ⋮ > Stop IDE Backend, or vm-cleanup -i"; fi
-      printf '==> %s\n    skipped: JetBrains backend is running (%s)\n' "${S_DESC[i]}" "$hint"
+      printf '==> %s\n    skipped: JetBrains backend is running (stop it via Gateway ⋮ > Stop IDE Backend)\n' "${S_DESC[i]}"
       continue
     fi
     printf '==> %s\n' "${S_DESC[i]}"
