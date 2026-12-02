@@ -14,7 +14,7 @@ vm-cleanup --apply          # safe tier
 vm-cleanup --apply --deep   # + deep tier
 ```
 
-Every real run ends with a **health check**: `node`, `npm` and `go` still start,
+Every real run ends with a **health check**: `node`, `npm`, `go`, `claude` and `uv` still start,
 and the images listed in `KEEP_IMAGES` still exist. The script exits 1 if a step or
 the health check failed, and appends a line to `~/.local/state/vm-cleanup.log`. That
 log shows how fast the disk fills up again.
@@ -35,6 +35,9 @@ To find what else is big: `ncdu ~` or `sudo ncdu -x /`. Use the arrow keys to mo
 | safe | Claude Code temp folders in `/tmp/claude-<uid>` (scratchpads, task output) with nothing changed for 3 days, and empty project folders | idle sessions lose their scratch files: copy anything worth keeping out of a scratchpad |
 | `-i` only | root-owned folders (with content) in those idle temp folders, removed with `sudo`. A Docker container running as root wrote them into a mounted scratchpad (helm, terraform, ruff). Without `-i` the run removes everything else and only reports them | none |
 | safe | JVM crash dumps in `~` (`java_error_in_*.hprof`: IDE out-of-memory heap dumps, several GB each) | none |
+| safe | old Claude Code versions in `~/.local/share/claude/versions` (~350 MB each). Kept: the one `claude` points at, anything newer, and any version a running session uses | no rollback to old versions |
+| safe | uv cache (the hint counts only files no venv hard-links to; shared ones stay on disk). Skipped below 1 MB, and while a `uv run`/`uvx` process (an MCP server, say) holds the cache lock | re-download on next install |
+| safe | node-gyp headers in `~/.cache/node-gyp` | re-download on next native build |
 | deep | JetBrains indexes, caches, logs | re-index on next open |
 | deep | old JetBrains backends (keeps the newest per product, and any running one) | none |
 | deep | caches and plugins of previous IDE versions (never the version the backend uses) | none |
@@ -124,6 +127,8 @@ These look like caches but aren't. Each was learned the hard way.
   line. Otherwise any shell whose command mentions the path (an agent running `grep
   RemoteDev`, for example) looks like a running IDE. Paths are compared resolved,
   so a symlinked `~/.cache` doesn't hide a running backend.
+- **Never waits on a held lock:** the uv step checks the cache lock first instead of
+  blocking until a long-running `uvx` exits.
 - Paths are shell-quoted, so names with spaces are safe.
 
 ## Per-machine config

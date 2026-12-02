@@ -59,6 +59,8 @@ all_exes() {
   local p=(/proc/[0-9]*/exe)
   find "${p[@]}" -maxdepth 0 -printf '%h %l\n' 2>/dev/null | sed 's|^/proc/||; s| (deleted)$||'
 }
+# Is the exe (2nd field) of some line in $2 exactly $1? Exact, so 2.1.1 ≠ 2.1.10.
+exe_running() { cut -d' ' -f2- <<<"$2" | grep -qxF -- "$1"; }
 
 # JetBrains IDE processes as "pid exe". Found by executable, never by a plain
 # command-line match: `pgrep -f` also matches any shell whose command merely
@@ -379,6 +381,51 @@ crash_dumps=(~/java_error_in_*.hprof ~/java_error_in_*.log ~/hs_err_pid*.log)
 (( ${#crash_dumps[@]} )) && add crashdump safe "JVM crash dumps in ~ (${#crash_dumps[@]} files)" \
   "$(size "${crash_dumps[@]}")" "rm -f $(q "${crash_dumps[@]}")"
 
+# Claude Code's native installer keeps every version it ever updated to (~350 MB
+# each). Kept: the one the launcher points at, anything newer (an update may be
+# landing), and any version a running session still executes.
+# Resolved paths throughout: running executables are reported resolved.
+claude_vdir=$(readlink -f ~/.local/share/claude/versions 2>/dev/null)
+claude_cur=$(readlink -f ~/.local/bin/claude 2>/dev/null)
+if [[ -n $claude_vdir && $claude_cur == "$claude_vdir"/* ]]; then
+  claude_old=()
+  for v in "$claude_vdir"/*; do
+    n=${v##*/}
+    [[ -f $v && $n =~ ^[0-9]+(\.[0-9]+)+$ && $v != "$claude_cur" ]] || continue
+    [[ $(printf '%s\n' "$n" "${claude_cur##*/}" | sort -V | tail -1) == "$n" ]] && continue
+    exe_running "$v" "$ALL_EXES" && continue
+    claude_old+=("$v")
+  done
+  (( ${#claude_old[@]} )) && add claudever safe \
+    "old Claude Code versions (${#claude_old[@]}; ${claude_cur##*/} kept)" \
+    "$(size "${claude_old[@]}")" "rm -f $(q "${claude_old[@]}")"
+fi
+
+# Run from ~: uv is a mise shim, and a project dir can pin another uv version
+# or its own cache-dir.
+if have uv && uv_dir=$(cd ~ && uv cache dir 2>/dev/null) && [[ -d $uv_dir ]]; then
+  # uv hard-links cache files into venvs; those stay on disk after a clean, so
+  # count only files nothing else links to, and skip the step below 1 MB.
+  uv_free=$(find "$uv_dir" -type f -links 1 -printf '%b\n' 2>/dev/null | awk '{s += $1} END {print s * 512}')
+  # Every `uv run`/`uvx` (e.g. an MCP server) holds the cache lock for its whole
+  # life, and `uv cache clean` would wait for it. Skip instead, also if one
+  # starts before the step runs.
+  uv_lock=$uv_dir/.lock
+  if [[ -e $uv_lock ]] && ! flock -n "$uv_lock" true 2>/dev/null; then
+    (( uv_free >= 1048576 )) && NOTES+=("uv cache skipped: a running uv process (uv run, uvx) holds it")
+  elif (( uv_free >= 1048576 )); then
+    add uv safe "uv cache (files shared with venvs stay)" "$(numfmt --to=iec "$uv_free")" \
+      "cd ~ && if [[ -e $(q "$uv_lock")]] && ! flock -n $(q "$uv_lock")true; then
+         echo '    skipped: a running uv process (uv run, uvx) holds the cache'; exit 0
+       fi; timeout 120 uv cache clean"
+  fi
+fi
+
+# Node headers for native addons; re-downloaded by the next native build.
+# shellcheck disable=SC2016  # $HOME expands when the step runs
+[[ -d ~/.cache/node-gyp ]] && add nodegyp safe "node-gyp headers" \
+  "$(size ~/.cache/node-gyp)" 'rm -rf "$HOME"/.cache/node-gyp'
+
 # A Gateway backend keeps running after the client (or Gateway) is closed, and
 # blocks the index steps. -i offers to stop it; otherwise say how.
 backend_info=() backend_pids=()
@@ -551,6 +598,8 @@ if (( APPLY )); then
   have node && { v=$(cd ~ && node --version 2>&1) && ok node "$v" || bad node "BROKEN: $v"; }
   have npm  && { v=$(cd ~ && npm --version 2>&1)  && ok npm "$v"  || bad npm "BROKEN: $v"; }
   have go   && { v=$(cd ~ && go version 2>&1)     && ok go "${v#go version }" || bad go "BROKEN: $v"; }
+  have claude && { v=$(cd ~ && claude --version 2>&1) && ok claude "$v" || bad claude "BROKEN: $v"; }
+  have uv   && { v=$(cd ~ && uv --version 2>&1)   && ok uv "${v#uv }" || bad uv "BROKEN: $v"; }
   if have docker; then
     for img in "${KEEP_IMAGES[@]}"; do
       docker image inspect "$img" >/dev/null 2>&1 && ok "$img" present || bad "$img" MISSING
