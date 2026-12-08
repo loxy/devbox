@@ -63,7 +63,12 @@ for t in node npx go claude git jq ncdu; do
   elif have "$t"; then
     fail "$t works here but not in a fresh login shell" "bash ~/dev/devbox/bootstrap.sh   (writes the PATH block in ~/.profile)"
   else
-    fail "$t missing" "bash ~/dev/devbox/bootstrap.sh"
+    # git, jq and ncdu are apt packages from cloud-init.yaml; bootstrap.sh
+    # doesn't install them.
+    case $t in
+      git|jq|ncdu) fail "$t missing" "sudo apt install $t" ;;
+      *)           fail "$t missing" "bash ~/dev/devbox/bootstrap.sh" ;;
+    esac
   fi
 done
 
