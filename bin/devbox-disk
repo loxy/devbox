@@ -10,8 +10,8 @@
 #                         record this VM as the reference (lib/disk-baseline.tsv,
 #                         in git). Only on a freshly provisioned VM.
 #
-# Deletes nothing. Remembers the area sizes in ~/.local/state/devbox for the
-# short line in devbox-doctor and vm-cleanup. See docs/maintenance.md.
+# Deletes nothing. Remembers the area sizes of each run in ~/.local/state/devbox,
+# also for the short line in devbox-doctor and vm-cleanup. See docs/maintenance.md.
 set -uo pipefail
 
 MODE=report ALL=0 FORCE=0 AREA=
@@ -112,35 +112,6 @@ fi
 
 TMPD=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMPD"' EXIT
-disk_crawl | disk_group >"$TMPD/now"
-used=$(disk_used)
-[[ -s $TMPD/now && $used =~ ^[0-9]+$ ]] || { echo "devbox-disk: could not read the disk" >&2; exit 1; }
-
-if [[ $MODE == write ]]; then
-  if (( ! ROOT_OK )); then no_root_warning >&2; exit 1; fi
-  if [[ -e $DISK_BASELINE ]] && (( ! FORCE )); then
-    echo "$DISK_BASELINE exists; --force replaces it" >&2; exit 1
-  fi
-  {
-    echo "# Disk use of a freshly provisioned devbox, written by devbox-disk --write-baseline."
-    echo "# Columns: area, path, KiB. (rest) = everything below 1 MiB, and all names in"
-    echo "# home, repos and other: this file is public."
-    printf '# date\t%s\n# arch\t%s\n# used_kib\t%s\n' "$(date +%F)" "$(uname -m)" "$used"
-    LC_ALL=C awk -F'\t' -v OFS='\t' '
-      $1 ~ /^(home|repos|other)$/ || $3 < 1024 { rest[$1] += $3; next }
-      { print }
-      END { for (a in rest) print a, "(rest)", rest[a] }' "$TMPD/now" | LC_ALL=C sort
-  } >"$TMPD/baseline"
-  cp "$TMPD/baseline" "$DISK_BASELINE" || exit 1
-  echo "Baseline written: $DISK_BASELINE ($(disk_signed "$used" | tr -d +) used)"
-  exit 0
-fi
-
-# --- report -------------------------------------------------------------------
-
-base_used=$(disk_header "$DISK_BASELINE" used_kib 2>/dev/null)
-[[ $base_used =~ ^[0-9]+$ ]] || { echo "no baseline: $DISK_BASELINE" >&2; exit 1; }
-
 # What vm-cleanup could free, as "area<TAB>KiB"; "?" = it can't tell the size.
 step_area() {
   case $1 in
@@ -163,9 +134,17 @@ hint_kib() {
     e = index("KMGT", toupper(u)); if (u == "") e = 0
     printf "%d\n", (h + 0) * (dec ? 1000 : 1024) ^ e / 1024 }'
 }
-if "$BIN_DIR/vm-cleanup" --list >"$TMPD/steps" 2>/dev/null; then
-  while IFS=$'\t' read -r id _ hint; do
+if [[ $MODE == write ]]; then
+  :   # the baseline needs sizes only
+elif "$BIN_DIR/vm-cleanup" --list >"$TMPD/steps" 2>/dev/null; then
+  uv_kib=0
+  while IFS=$'\t' read -r id step hint; do
     [[ $id == note ]] && { echo "$hint" >>"$TMPD/notes"; continue; }
+    # uv: files venvs share stay on disk, so only what the step frees counts.
+    [[ $id == path && $step == uv ]] && {
+      printf '@file\t%s\t%s\n' "$(p=$(readlink -f -- "$hint"); echo "${p#"$DISK_ROOT"}")" "$uv_kib" >>"$TMPD/covered"; continue; }
+    [[ $id == uv ]] && uv_kib=$(hint_kib "$hint")
+    [[ $id == path ]] && { echo "$hint" >>"$TMPD/paths"; continue; }
     # Images are only ever deleted one by one in -i; "0 images" is nothing to free.
     [[ $id == tagged || $hint == "0 "* ]] || printf '%s\t%s\n' "$(step_area "$id")" "$(hint_kib "$hint")"
   done <"$TMPD/steps" >"$TMPD/free"
@@ -173,11 +152,53 @@ else
   : >"$TMPD/free"
   echo "vm-cleanup failed, so what it could free is unknown; run vm-cleanup to see why" >"$TMPD/notes"
 fi
+[[ -s $TMPD/paths ]] && disk_covered <"$TMPD/paths" >>"$TMPD/covered"
+[[ -s $TMPD/covered ]] && DISK_COVERED=$TMPD/covered
 
+disk_crawl | disk_group >"$TMPD/now"
+used=$(disk_used)
+[[ -s $TMPD/now && $used =~ ^[0-9]+$ ]] || { echo "devbox-disk: could not read the disk" >&2; exit 1; }
+
+if [[ $MODE == write ]]; then
+  if (( ! ROOT_OK )); then no_root_warning >&2; exit 1; fi
+  if [[ -e $DISK_BASELINE ]] && (( ! FORCE )); then
+    echo "$DISK_BASELINE exists; --force replaces it" >&2; exit 1
+  fi
+  {
+    echo "# Disk use of a freshly provisioned devbox, written by devbox-disk --write-baseline."
+    echo "# Columns: area, path, KiB. (rest) = everything below 1 MiB, and all names in"
+    echo "# home, repos and other: this file is public."
+    printf '# date\t%s\n# arch\t%s\n# used_kib\t%s\n' "$(date +%F)" "$(uname -m)" "$used"
+    LC_ALL=C awk -F'\t' -v OFS='\t' '
+      $1 ~ /^(home|repos|other)$/ || $3 < 1024 { rest[$1] += $3; next }
+      { print $1, $2, $3 }
+      END { for (a in rest) print a, "(rest)", rest[a] }' "$TMPD/now" | LC_ALL=C sort
+  } >"$TMPD/baseline"
+  cp "$TMPD/baseline" "$DISK_BASELINE" || exit 1
+  echo "Baseline written: $DISK_BASELINE ($(disk_signed "$used" | tr -d +) used)"
+  exit 0
+fi
+
+# --- report -------------------------------------------------------------------
+
+base_used=$(disk_header "$DISK_BASELINE" used_kib 2>/dev/null)
+[[ $base_used =~ ^[0-9]+$ ]] || { echo "no baseline: $DISK_BASELINE" >&2; exit 1; }
+
+# For the short line elsewhere and the next comparison; before any output, so
+# that `devbox-disk | head` is remembered too. Not after a crawl without root: it would show
+# Docker as shrunk.
+if (( ROOT_OK )); then
+  mkdir -p "$(dirname "$DISK_LAST")"
+  { printf '# time\t%s\n# used_kib\t%s\n' "$(date +%s)" "$used"
+    LC_ALL=C awk -F'\t' -v OFS='\t' '{ s[$1] += $3 } END { for (a in s) print a, "-", s[a] }' "$TMPD/now"
+  } >"$DISK_LAST"
+fi
+
+disk_reasons "$(grep -s '^JetBrains indexes skipped' "$TMPD/notes")" >"$TMPD/reasons"
 echo "$(disk_signed $(( used - base_used ))) since baseline ($(disk_signed "$base_used" | tr -d +) → $(disk_signed "$used" | tr -d +) used)"
 no_root_warning; other_disk_note
 echo
-for a in docker repos jetbrains claude toolchains caches home os other; do
+for a in "${DISK_AREAS[@]}"; do
   printf '%s\t%s\n' "$a" "$(disk_area_name "$a")"
 done >"$TMPD/names"
 LC_ALL=C awk -F'\t' -v all="$ALL" -v root_ok="$ROOT_OK" -v total=$(( used - base_used )) '
@@ -219,16 +240,53 @@ LC_ALL=C awk -F'\t' -v all="$ALL" -v root_ok="$ROOT_OK" -v total=$(( used - base
         root_ok ? "(deleted files still open, filesystem overhead)" : "(includes what could not be measured)"
     printf "\nvm-cleanup --apply --deep could free up to %s%s.\n", sz(freeable),
       unknown ? ", plus Docker leftovers whose size it cannot tell" : ""
-  }' "$TMPD/names" "$TMPD/free" "$TMPD/now" "$DISK_BASELINE" \
+  }' "$TMPD/names" "$TMPD/free" "$TMPD/now" "$DISK_BASELINE" >"$TMPD/report" \
   || { echo "devbox-disk: the report failed" >&2; exit 1; }
+cat "$TMPD/report"
 [[ -s $TMPD/notes ]] && sed 's/^/  not counted: /' "$TMPD/notes"
-echo "More: devbox-disk --all, or one area, e.g. devbox-disk docker"
 
-# For the short line elsewhere. Not after a crawl without root: it would show
-# Docker as shrunk.
-if (( ROOT_OK )); then
-  mkdir -p "$(dirname "$DISK_LAST")"
-  { printf '# time\t%s\n# used_kib\t%s\n' "$(date +%s)" "$used"
-    LC_ALL=C awk -F'\t' -v OFS='\t' '{ s[$1] += $3 } END { for (a in s) print a, "-", s[a] }' "$TMPD/now"
-  } >"$DISK_LAST"
+# --- growth no step covers ------------------------------------------------------
+
+# Docker's folders say nothing about what is in them, so ask Docker itself.
+# Without an answer the folders are listed like any other.
+docker_ok=0
+if have docker && docker system df --format '{{.Type}} {{.Size}}' >"$TMPD/docker-df" 2>/dev/null; then
+  docker_ok=1
+  while read -r line; do
+    kib=$(hint_kib "${line##* }")
+    case $line in
+      Images*) echo "$kib"$'\tDocker images\tunused ones: pick in vm-cleanup -i' ;;
+      Containers*) echo "$kib"$'\tDocker containers\tno cleanup step; stopped ones: docker container prune' ;;
+      "Local Volumes"*) echo "$kib"$'\tDocker volumes\tnamed ones are kept on purpose' ;;
+    esac
+  done <"$TMPD/docker-df" >"$TMPD/docker-kinds"
 fi
+n=10; (( ALL )) && n=1000000
+{
+  (( docker_ok )) && cat "$TMPD/docker-kinds"
+  LC_ALL=C awk -F'\t' -v OFS='\t' -v docker_ok="$docker_ok" -v logs="${DOCKER_DATA#"$DISK_ROOT"}/containers" '
+    function reason(p) {
+      while (p != "") { if (p in why) return why[p]; sub(/\/?[^\/]*$/, "", p) }
+      return "no cleanup step"
+    }
+    FILENAME ~ /reasons$/ { why[$1] = $2; next }
+    /^#/ { next }
+    FILENAME !~ /now$/ { was[$1 FS $2] = $3; next }
+    { left = $3 - $4 - was[$1 FS $2]
+      if ($1 == "docker" && $2 == logs) r = "no cleanup step; container logs"
+      else if ($1 == "docker" && docker_ok) next
+      else if ($1 == "repos") r = $5 >= 1024 ? "your repo; node_modules " ($5 >= 1048576 ? sprintf("%.1f GiB", $5 / 1048576) : int($5 / 1024) " MiB") : "your repo"
+      else r = reason($2)
+      print left, ($2 == "~" || $2 == "/") ? $2 " (files directly in it)" : $2, r }
+  ' "$TMPD/reasons" "$DISK_BASELINE" "$TMPD/now"
+} | awk -F'\t' -v min="$( (( ALL )) && echo 1024 || echo 102400)" '$1 >= min' | sort -t $'\t' -k1,1nr -k2,2 >"$TMPD/uncovered"
+if [[ -s $TMPD/uncovered ]]; then
+  echo; echo "Grew, but vm-cleanup --apply --deep doesn't free it:"
+  head -"$n" "$TMPD/uncovered" | while IFS=$'\t' read -r kib path why; do
+    printf '  %-46s %10s   %s\n' "$path" "$(disk_signed "$kib")" "$why"
+  done
+  more=$(( $(wc -l <"$TMPD/uncovered") - n ))
+  (( more > 0 )) && echo "  … $more more (devbox-disk --all)"
+fi
+echo
+echo "More: devbox-disk --all, or one area, e.g. devbox-disk docker"

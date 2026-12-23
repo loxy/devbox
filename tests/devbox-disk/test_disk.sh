@@ -177,7 +177,7 @@ test_disk_help_is_only_the_help() {
 test_disk_works_with_mawk() {
   type -P mawk >/dev/null || skip "needs mawk"
   fixture_disk
-  run_disk --all; mv "$SB/out" "$SB/out-default"
+  run_disk --all; mv "$SB/out" "$SB/out-default"; rm -r "$SB/home/.local/state/devbox"
   ln -sfn "$(type -P mawk)" "$SB/sys/awk"
   run_disk --all
   assert_rc 0
@@ -196,6 +196,34 @@ test_disk_guard_catches_a_scan_of_the_real_disk() {
   [[ -s $SB/escapes ]] || fail "not recorded"
 }
 
+# --- growth no step covers ---
+
+# The lines of that section, whitespace squeezed.
+uncovered() { sed -n '/^Grew, but/,/^More:/p' "$SB/out" | tr -s ' '; }
+
+test_disk_lists_growth_without_a_cleanup_step() {
+  fixture_caches
+  mkfile "$SB/home/.cache/ms-playwright/chromium/x" 5242880
+  mkfile "$SB/home/.cache/node-gyp/20.0.0/x" 5242880        # has a step
+  mkfile "$SB/home/.claude/projects/p/x" 5242880
+  run_disk --all
+  uncovered | grep -qx ' ~/.cache/ms-playwright +5 MiB no cleanup step' || fail "$(cat "$SB/out")"
+  uncovered | grep -q '~/.claude/projects .*kept on purpose' || fail "$(cat "$SB/out")"
+  ! uncovered | grep -q 'node-gyp' || fail "node-gyp listed although a step covers it"
+}
+
+# Steps that delete single files: their folder counts without them.
+test_disk_subtracts_files_a_step_deletes() {
+  fixture_claude_versions
+  mkfile "$SB/home/java_error_in_idea_1.hprof" 5242880
+  mkfile "$SB/home/.local/share/claude/versions/2.1.1" 5242880; chmod +x "$SB/home/.local/share/claude/versions/2.1.1"
+  run_disk --all
+  ! uncovered | grep -E 'directly in it|claude/versions' || fail "covered files listed"
+  mkfile "$SB/home/dump.bin" 3145728
+  run_disk --all
+  uncovered | grep -q '~ (files directly in it) +3 MiB no cleanup step' || fail "$(cat "$SB/out")"
+}
+
 # Every step but Docker's must report its paths, or its files show as uncovered.
 test_cleanup_list_reports_paths_of_every_step() {
   fixture_all; mkfile "$SB/home/.cache/uv/archive/y" 2000000
@@ -208,6 +236,54 @@ test_cleanup_list_reports_paths_of_every_step() {
   done
   grep -q '^path'$'\t''jbdist' "$SB/out" || fail "fixture without jbdist"
   assert_exists .cache/node-gyp go/pkg/mod .npm/_cacache
+}
+
+test_disk_uncovered_repo_shows_node_modules() {
+  fixture_disk
+  run_disk --all
+  uncovered | grep -q '~/dev/shop +9 MiB your repo; node_modules 6 MiB' || fail "$(cat "$SB/out")"
+}
+
+test_disk_uncovered_docker_by_kind() {
+  fixture_disk; mkfile "$SB/var/lib/docker/containers/abc/json.log" 5242880
+  sed -i 's/echo "Build Cache 2GB"/printf "%s\\n" "Images 12.5GB" "Containers 0B" "Local Volumes 3.5GB" "Build Cache 2GB"/' "$SB/stubs/docker"
+  run_disk
+  uncovered | grep -q 'Docker images +11.6 GiB unused ones: pick in vm-cleanup -i' || fail "$(cat "$SB/out")"
+  uncovered | grep -q 'Docker volumes +3.3 GiB named ones are kept' || fail "$(cat "$SB/out")"
+  ! uncovered | grep -q 'containerd' || fail "Docker counted twice"
+  run_disk --all
+  uncovered | grep -q '/var/lib/docker/containers +5 MiB no cleanup step; container logs' || fail "$(cat "$SB/out")"
+}
+
+test_disk_uncovered_docker_folders_when_docker_is_down() {
+  fixture_disk; printf '#!%s\nexit 1\n' "$SB/sys/bash" >"$SB/stubs/docker"
+  run_disk --all
+  uncovered | grep -q '/var/lib/containerd/snapshots +3 MiB' || fail "$(cat "$SB/out")"
+}
+
+test_disk_uncovered_uv_files_shared_with_a_venv() {
+  mkfile "$SB/home/.cache/uv/archive/shared" 20971520; mkfile "$SB/home/.cache/uv/archive/own" 5242880
+  mkdir -p "$SB/home/dev/app/.venv"; ln "$SB/home/.cache/uv/archive/shared" "$SB/home/dev/app/.venv/shared"
+  run_disk --all
+  uncovered | grep -q '~/.cache/uv +20 MiB also used by venvs' || fail "$(cat "$SB/out")"
+}
+
+test_disk_uncovered_ide_data_with_the_ide_stopped() {
+  fixture_jetbrains; mkfile "$SB/home/.cache/JetBrains/IntelliJIdea2026.3/jcef_cache/x" 5242880
+  run_disk --all
+  uncovered | grep -qx ' ~/.cache/JetBrains/IntelliJIdea2026.3 +5 MiB IDE data, no cleanup step' || fail "$(cat "$SB/out")"
+}
+
+test_disk_uncovered_index_of_a_running_ide_is_explained() {
+  fixture_jetbrains; fixture_backend_running
+  mkfile "$SB/home/.cache/JetBrains/IntelliJIdea2026.3/index/big" 5242880
+  run_disk --all
+  uncovered | grep -q 'IntelliJIdea2026.3 +5 MiB indexes: only while the IDE is stopped' || fail "$(cat "$SB/out")"
+}
+
+test_disk_baseline_keeps_three_columns() {
+  fixture_disk; run_disk --write-baseline --force
+  ! grep -vP '^(#.*|[a-z]+\t[^\t]+\t[0-9]+)$' "$SB/baseline.tsv" || fail "malformed lines"
 }
 
 test_cleanup_prints_growth_without_crawling_or_writing() {

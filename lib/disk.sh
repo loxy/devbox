@@ -7,6 +7,8 @@ DISK_LIB_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 DISK_ROOT=                                     # prefix of the crawled tree; only tests set it
 DISK_BASELINE=$DISK_LIB_DIR/disk-baseline.tsv  # in git: the same reference for every VM
 DISK_LAST=$HOME/.local/state/devbox/disk-last.tsv   # area sizes of the last devbox-disk run
+DISK_AREAS=(docker repos jetbrains claude toolchains caches home os other)
+DISK_COVERED=   # file with what vm-cleanup would delete, see disk_covered
 
 # Tests only: same file and same rule as in bin/vm-cleanup.
 disk_test_hooks() {
@@ -53,6 +55,46 @@ disk_rules() {
     other /tmp 1 other /var/tmp 1 other / 2
 }
 
+# Why growth stays that no vm-cleanup step would free: "path<TAB>reason", the
+# longest matching path wins. $1: not empty if a running IDE blocks its steps. No entry means "no cleanup step": a candidate for
+# one. So an entry must be true for everything below its path.
+disk_reasons() {
+  local tmp=${TMPDIR:-/tmp}; tmp=${tmp%/}
+  # shellcheck disable=SC2088
+  printf '%s\t%s\n' \
+    "~/.cache/JetBrains" "${1:+indexes: only while the IDE is stopped; }IDE data, no cleanup step" \
+    "~/.cache/JetBrains/RemoteDev" "the IDE itself, kept on purpose" \
+    "~/.local/share/JetBrains" "plugins of current IDE versions, kept on purpose" \
+    "~/.config/JetBrains" "IDE settings, kept on purpose" \
+    "~/.claude/projects" "Claude Code session history, kept on purpose" \
+    "~/.local/share/claude/versions" "current or running version, kept on purpose" \
+    "/tmp/claude-$EUID" "sessions of the last days, kept on purpose" \
+    "${tmp#"$DISK_ROOT"}/claude-$EUID" "sessions of the last days, kept on purpose" \
+    "~/.volta/tools" "Node versions in use, kept on purpose" \
+    "~/.local/share/mise/installs" "tool versions in use, kept on purpose" \
+    "~/.cache/uv" "also used by venvs, or locked by a running uv" \
+    "~/.cache/go-build" "has a step that can't run now" \
+    "~/go/pkg/mod" "has a step that can't run now" \
+    "~/.npm/_cacache" "has a step that can't run now" \
+    /usr "installed packages" /opt "installed software" /boot "kernels" \
+    /var/cache/apt "no cleanup step; sudo apt clean" \
+    /var/log/journal "no cleanup step; sudo journalctl --vacuum-size=200M"
+}
+
+# stdin: paths vm-cleanup would delete. stdout: lines for DISK_COVERED. The
+# crawl knows folders only, so a file is subtracted from its folder by size.
+disk_covered() {
+  local p real
+  while IFS= read -r p; do
+    real=$(readlink -f -- "$p") && [[ $real != *$'\t'* ]] || continue
+    if [[ -L $p || ! -e $p ]]; then continue
+    elif [[ -d $p ]]; then printf '@dir\t%s\t0\n' "${real#"$DISK_ROOT"}"
+    else real=${real#"$DISK_ROOT"}
+      printf '@file\t%s\t%s\n' "${real%/*}" "$(( $(stat -c %b -- "$p") / 2 ))"
+    fi
+  done
+}
+
 # Awk functions shared by the crawl and the detail views. First input file:
 # disk_rules. find_rule(dir) returns the longest rule path containing dir.
 # shellcheck disable=SC2016
@@ -68,10 +110,16 @@ DISK_AWK='
     for (i = 1; i <= n && i <= d; i++) out = (out == "/" ? "" : out) "/" part[i]
     return out
   }
+  function covered(p) {
+    while (p != "") { if (p in cov) return 1; sub(/\/[^\/]*$/, "", p) }
+    return 0
+  }
   function tilde(p) {
     return (p == home || index(p, home "/") == 1) ? "~" substr(p, length(home) + 1) : p
   }
   BEGIN { FS = OFS = "\t"; home = ENVIRON["AWK_HOME"]; root = ENVIRON["AWK_ROOT"] }
+  NR == FNR && $1 == "@dir"  { cov[$2] = 1; ncov++; next }
+  NR == FNR && $1 == "@file" { covfile[$2] += $3; next }
   NR == FNR { area[$2] = $1; depth[$2] = $3; next }
   # A directory name with a newline continues on a line without a size: its
   # size was on the first one, so the total stays right.
@@ -82,7 +130,8 @@ DISK_AWK='
 
 # Run awk code on a crawl (stdin) with the functions above.
 disk_awk() {
-  AWK_HOME=${HOME#"$DISK_ROOT"} AWK_ROOT=$DISK_ROOT LC_ALL=C awk "$DISK_AWK$1" <(disk_rules) -
+  AWK_HOME=${HOME#"$DISK_ROOT"} AWK_ROOT=$DISK_ROOT LC_ALL=C awk "$DISK_AWK$1" \
+    <(disk_rules; [[ -z $DISK_COVERED ]] || cat "$DISK_COVERED") -
 }
 
 # The crawl: one line per directory, "KiB<TAB>path". -S: without its
@@ -91,11 +140,16 @@ disk_awk() {
 disk_crawl() { "${DISK_SUDO[@]}" du -xSk -- "${DISK_ROOT:-/}" 2>/dev/null; }
 disk_can_root() { sudo -n true 2>/dev/null; }
 
-# stdin: disk_crawl. stdout: "area<TAB>path<TAB>KiB" per reported path.
+# stdin: disk_crawl. stdout per reported path: area, path, KiB, KiB of it that
+# vm-cleanup would delete, KiB of it in node_modules.
 disk_group() {
   disk_awk '
-    { sum[area[rule] OFS tilde(group(dir, rule, depth[rule]))] += $1 }
-    END { for (k in sum) print k, sum[k] }' | LC_ALL=C sort
+    { k = area[rule] OFS tilde(group(dir, rule, depth[rule])); sum[k] += $1
+      if (ncov && covered(dir)) del[k] += $1
+      if (dir ~ /\/node_modules(\/|$)/) nm[k] += $1 }
+    END {
+      for (d in covfile) { rule = find_rule(d); del[area[rule] OFS tilde(group(d, rule, depth[rule]))] += covfile[d] }
+      for (k in sum) print k, sum[k], del[k] + 0, nm[k] + 0 }' | LC_ALL=C sort
 }
 
 # Value of a "# name<TAB>value" header line.
@@ -113,6 +167,13 @@ disk_area_name() {
     claude) echo "Claude Code" ;; toolchains) echo Toolchains ;; caches) echo Caches ;;
     home) echo "Home (rest)" ;; os) echo OS ;; other) echo Other ;; *) echo "$1" ;;
   esac
+}
+
+disk_ago() {   # epoch -> "3 days ago"
+  local h=$(( ($(date +%s) - $1) / 3600 ))
+  if   (( h < 1 ));  then echo "less than an hour ago"
+  elif (( h < 48 )); then echo "$h h ago"
+  else echo "$(( h / 24 )) days ago"; fi
 }
 
 # One line for doctor and vm-cleanup: the growth as of now (from df), and the
@@ -134,10 +195,7 @@ disk_line() {
       { d[$1] += $3 }
       END { for (a in d) if (d[a] >= 102400) print a, d[a] }' "$DISK_BASELINE" "$DISK_LAST" \
     | sort -t $'\t' -k2,2nr | head -3)
-  age=$(( ($(date +%s) - age) / 3600 ))
-  if   (( age < 1 ));  then age="less than an hour ago"
-  elif (( age < 48 )); then age="$age h ago"
-  else age="$(( age / 24 )) days ago"; fi
+  age=$(disk_ago "$age")
   # A lot changed since (a cleanup, a build): the areas no longer add up.
   last=$(disk_header "$DISK_LAST" used_kib)
   [[ $last =~ ^[0-9]+$ ]] && (( used - last >= 1048576 || last - used >= 1048576 )) \

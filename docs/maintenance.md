@@ -24,6 +24,13 @@ limit: Docker build cache younger than 7 days stays, for example. Lines starting
 backend runs. Stopped containers are never removed by `vm-cleanup`, and each keeps its
 image: `devbox-disk docker` lists them.
 
+The section "Grew, but vm-cleanup --apply --deep doesn't free it" lists the biggest
+growth no step covers, with the reason:
+
+- **no cleanup step**: a candidate for a new step in `vm-cleanup`, if it grows on
+  several VMs or comes back.
+- **kept on purpose**, **your repo**, Docker images and volumes: your decision.
+
 - **It crawls the whole disk** (`du`, as root through `sudo -n`), not a list of known
   places. Each folder counts once. A folder no rule knows shows up under "Other"
   with its path.
