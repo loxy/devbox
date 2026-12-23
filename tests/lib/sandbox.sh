@@ -1,10 +1,12 @@
 # shellcheck shell=bash
-# Hermetic sandbox for running bin/vm-cleanup in tests.
+# Hermetic sandbox for running the devbox commands in tests.
 #
 # What keeps a test away from real things:
 #  - Files: HOME and TMPDIR point into the sandbox and the environment is
 #    cleared (env -i). Everything the script touches derives from those two;
-#    an absolute path in a buggy step would not be caught.
+#    an absolute path in a buggy step would not be caught, except by `du`: a
+#    stub refuses any path outside the sandbox and fails the test. The disk
+#    crawl starts at $SB instead of / (DISK_ROOT in the hooks).
 #  - Tools: PATH holds only stub commands (docker, npm, go, uv, sudo, whiptail,
 #    ...) that log their calls, plus a curated set of harmless system tools.
 #  - Processes: they come from a table ($SB/procs) through VMC_TEST_HOOKS,
@@ -30,6 +32,8 @@ sandbox_new() {
   SB=$(mktemp -d "${TMPDIR:-/tmp}/vmc-test.XXXXXX")
   mkdir -p "$SB"/{home,tmp,stubs,sys,docker} "$SB/home/.config/devbox"
   : >"$SB/calls"; : >"$SB/procs"
+  echo 10485760 >"$SB/df-used"               # what df reports: 10 GiB
+  printf '# used_kib\t5242880\n' >"$SB/baseline.tsv"
   local t
   for t in "${SANDBOX_TOOLS[@]}"; do
     ln -s "$(type -P "$t")" "$SB/sys/$t"
@@ -39,16 +43,24 @@ sandbox_new() {
 }
 
 # Run the script (or $1=... via VMC) inside the sandbox. Output: $SB/out, $SB/rc.
-run_vmc() {
+run_vmc() { run_cmd "$VMC" "$@"; }
+run_disk() { run_cmd "$REPO_DIR/bin/devbox-disk" "$@"; }
+run_cmd() {
   env -i HOME="$SB/home" TMPDIR="$SB/tmp" USER=tester TERM=dumb LANG=C.UTF-8 \
     PATH="$SB/stubs:$SB/sys" SB="$SB" VMC_TEST_HOOKS="$SB/hooks.sh" \
-    "$SB/sys/bash" "$VMC" "$@" >"$SB/out" 2>&1
+    "$SB/sys/bash" "$@" >"$SB/out" 2>&1
   echo $? >"$SB/rc"
   no_signals_sent
+  no_escapes
 }
 # Fails the test if the code under test tried to send a signal.
 no_signals_sent() {
   [[ ! -s $SB/kills ]] || { echo "    the script tried to send signals:"; sed 's/^/      /' "$SB/kills"; exit 1; }
+}
+
+# Fails the test if something tried to measure the real disk.
+no_escapes() {
+  [[ ! -s $SB/escapes ]] || { echo "    du outside the sandbox:"; sed 's/^/      /' "$SB/escapes"; exit 1; }
 }
 
 # Fake process table, one per line: pid ppid exe comm etime args...
@@ -65,6 +77,9 @@ proc_cmdline() { awk -v p="$1" '$1 == p { for (i = 6; i <= NF; i++) printf "%s "
 kill() { echo "kill $*" >>"$SB/kills"; return 1; }
 # -i: a terminal unless the test says otherwise.
 has_terminal() { [[ ! -f $SB/no-tty ]]; }
+# Disk: the sandbox is the whole disk.
+DISK_ROOT=$SB DISK_BASELINE=$SB/baseline.tsv
+disk_used() { cat "$SB/df-used"; }
 EOF
 }
 
@@ -115,9 +130,21 @@ EOF
   _stub volta <<'EOF'
 [[ -f $SB/volta-list ]] && cat "$SB/volta-list"
 EOF
+  # $SB/no-sudo: sudo would ask for a password.
   _stub sudo <<'EOF'
+[[ $1 == -n ]] && shift
+[[ -f $SB/no-sudo ]] && { echo "sudo: a password is required" >&2; exit 1; }
 "$@"
 EOF
+  # du: anything outside the sandbox is refused, see no_escapes. Not logged as a call.
+  cat >"$SB/stubs/du" <<EOF
+#!$SB/sys/bash
+for a; do
+  [[ \$a == -* || \$a == "$SB" || \$a == "$SB"/* ]] || { echo "du \$*" >>"$SB/escapes"; exit 1; }
+done
+exec "$SB/sys/du" "\$@"
+EOF
+  chmod +x "$SB/stubs/du"
   _stub journalctl <<'EOF'
 echo "Archived and active journals take up 12.0M in the file system."
 EOF

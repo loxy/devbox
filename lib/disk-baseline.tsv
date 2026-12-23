@@ -1,0 +1,47 @@
+# Disk use of a freshly provisioned devbox, written by devbox-disk --write-baseline.
+# Columns: area, path, KiB. (rest) = everything below 1 MiB, and all names in
+# home, repos and other: this file is public.
+# date	2026-12-23
+# arch	aarch64
+# used_kib	4953408
+caches	(rest)	16
+caches	/tmp/node-compile-cache	2000
+caches	~/.cache/go-build	1032
+caches	~/.cache/mise	65684
+claude	(rest)	1108
+claude	~/.cache/claude/staging	112712
+claude	~/.claude/backups	1184
+claude	~/.claude/cache	1728
+claude	~/.claude/plugins	29608
+claude	~/.claude/skills	11432
+claude	~/.local/share/claude/versions	684860
+docker	(rest)	328
+home	(rest)	776
+os	(rest)	3676
+os	/etc	6332
+os	/usr/bin	407332
+os	/usr/include	26552
+os	/usr/lib	1147512
+os	/usr/libexec	210344
+os	/usr/sbin	41844
+os	/usr/share	293556
+os	/usr/src	308296
+os	/var/cache/apparmor	1604
+os	/var/cache/apt	432316
+os	/var/cache/debconf	4152
+os	/var/cache/fwupd	24428
+os	/var/cache/man	2084
+os	/var/cache/swcatalog	7640
+os	/var/lib/apt	232024
+os	/var/lib/command-not-found	3656
+os	/var/lib/dpkg	34668
+os	/var/lib/fwupd	2056
+os	/var/lib/ubuntu-advantage	8680
+os	/var/log/journal	16396
+other	(rest)	8992
+repos	(rest)	532
+toolchains	(rest)	376
+toolchains	~/.local/bin	195728
+toolchains	~/.local/share/mise/installs	284624
+toolchains	~/.volta/bin	26052
+toolchains	~/.volta/tools	300280
