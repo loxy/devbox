@@ -34,7 +34,7 @@ devbox-doctor
 | `bootstrap.sh`              | Volta/Node, mise/Go, Claude Code, PATH, links `bin/` into `~/.local/bin`. Safe to re-run. |
 | `bin/devbox-doctor`         | Read-only health check; prints the fix for each problem                                   |
 | `bin/vm-cleanup`            | Frees disk space safely: dry run by default, `-i` checklist, health check after           |
-| `bin/devbox-disk`           | Shows what grew since a fresh install, by area and path, and what a cleanup could free    |
+| `bin/devbox-disk`           | Shows what grew since a fresh install, and what `vm-cleanup` can and can't free of it     |
 | `lib/vm-cleanup/`           | Its cleanup steps, one module per area (caches, Docker, Claude Code, JetBrains)           |
 | `tests/run.sh`              | Test suite: runs the commands in a sandbox with stub tools and fake processes             |
 

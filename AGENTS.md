@@ -1,7 +1,7 @@
 # Notes for coding agents
 
 devbox provisions and maintains a Multipass dev VM. README.md has the overview;
-docs/maintenance.md explains `vm-cleanup` and how to change it.
+docs/maintenance.md explains `vm-cleanup` and `devbox-disk`, and how to change them.
 
 ## Before committing
 
@@ -14,7 +14,7 @@ docs/maintenance.md explains `vm-cleanup` and how to change it.
 
 ## Never touch the real machine from a test
 
-- Test `vm-cleanup` only in the sandbox (`tests/lib/sandbox.sh`): fake home, stub
+- Test the commands only in the sandbox (`tests/lib/sandbox.sh`): fake home, stub
   tools, fake processes. On the real VM, run dry runs only (`vm-cleanup` without
   `--apply`) unless the user asks for more.
 - Never send signals to IDE or other processes to try something out. On this VM,
@@ -30,6 +30,16 @@ docs/maintenance.md explains `vm-cleanup` and how to change it.
 - Read processes only through `all_exes`, `proc_info`, `proc_tree` and
   `proc_cmdline` in `common.sh`, so tests can fake them.
 - Every bug fix gets a test that fails without the fix.
+- Pass the paths a step deletes to `add`, and assign the step to an area in
+  `step_area` in `bin/devbox-disk`. Tests check both.
+
+## Changing devbox-disk
+
+- A number it can't measure must be named as missing, never shown as 0 or left out.
+- Don't trust sizes from a stub alone. The Docker estimate passed its tests and was
+  still wrong: it counted build cache that no prune would free.
+- `lib/disk-baseline.tsv` is public and comes from a freshly provisioned VM. Don't
+  rewrite it on a VM in use.
 
 ## Editing files
 
