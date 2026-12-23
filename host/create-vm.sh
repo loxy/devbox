@@ -86,9 +86,17 @@ esac
 
 "$HERE/update-ssh-config.sh" "$NAME" "${SSH_KEY%.pub}"
 
+ip=$(multipass info "$NAME" | awk '/^IPv4/ {print $2; exit}')
+
 cat <<EOF
 
 Done. Next:
   ssh devbox-$NAME            (or: multipass shell $NAME)
   devbox-doctor               lists the remaining manual steps (GitHub key, logins, secrets)
+
+JetBrains Gateway (Remote Development > SSH > New Connection):
+  Username   ubuntu           the account on the VM ("devbox-$NAME" is only an ssh alias)
+  Host       $ip
+  Port       22
+  Key        ${SSH_KEY%.pub}
 EOF
