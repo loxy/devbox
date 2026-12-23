@@ -62,6 +62,10 @@ Docker needs a closer look, because its folders don't say what is in them:
 known places, so a full disk can take a while. A folder no rule knows shows up under
 "Other" with its path. It deletes nothing.
 
+A file with several hard links (`uv` links its cache into venvs) counts once, in the
+folder `du` reaches first. So the same file can show up under Caches on one VM and
+under Repos on another. The total is right either way.
+
 `devbox-doctor` and `vm-cleanup` print the growth in one line without crawling. The
 areas in that line come from the last `devbox-disk` run. The line shows its age, and
 how much changed since if that is 1 GiB or more.
