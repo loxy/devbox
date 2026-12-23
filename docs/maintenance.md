@@ -19,8 +19,9 @@ devbox-disk history     # the last 20 runs and what changed between them
 ```
 
 The column "vm-cleanup could free" says whether a cleanup is worth it. The rest is
-yours to decide: remove images, volumes or repos, or grow the disk. It is an upper
-limit: Docker build cache younger than 7 days stays, for example. Lines starting with
+yours to decide: remove images, volumes or repos, or grow the disk. For Docker
+it counts what the steps really delete: build cache that is old and not shared with
+an image, dangling images, unused anonymous volumes. Lines starting with
 "not counted" name what is missing from it, such as JetBrains indexes while the IDE
 backend runs. Stopped containers are never removed by `vm-cleanup`, and each keeps its
 image: `devbox-disk docker` lists them.

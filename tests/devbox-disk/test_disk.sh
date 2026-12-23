@@ -57,17 +57,43 @@ test_disk_reports_growth_no_folder_explains() {
   grep -qE '^Not in folders .*\+5\.0 GiB' "$SB/out" || fail "gap not shown" "$(cat "$SB/out")"
 }
 
+# Real sizes from Docker, not the "of 2GB" in vm-cleanup's hint: only private,
+# old, unused build cache goes, dangling images and unused anonymous volumes.
+fixture_docker_df() {
+  fixture_docker
+  mkfile "$SB/var/lib/docker/data" 209715200
+  local now old; now=$(date -u '+%F %T'); old=$(date -u -d '10 days ago' '+%F %T')
+  jq -n --slurpfile images "$SB/docker/images.json" --arg now "$now.1 +0000 UTC" --arg old "$old.1 +0000 UTC" '
+    def cache(size; shared; used; at): {Size: size, Shared: shared, InUse: used, LastUsedAt: at, CreatedAt: $old};
+    {Images: $images[0], Containers: [{Size: "20MB"}],
+     Volumes: [{Name: "db", Links: "0", Size: "30MB"}, {Name: ("a" * 64), Links: "0", Size: "5MB"},
+               {Name: ("b" * 64), Links: "1", Size: "7MB"}],
+     BuildCache: [cache("90MB"; "true"; "false"; $old), cache("11MB"; "false"; "false"; $old),
+                  cache("3MB"; "false"; "false"; ""), cache("13MB"; "false"; "false"; $now), cache("2MB"; "false"; "true"; $old)]}
+  ' >"$SB/docker/df.json"
+  sed -i 's/echo "Build Cache 2GB"/printf "%s\\n" "Images 60MB" "Build Cache 119MB"/' "$SB/stubs/docker"
+}
+
 test_disk_estimates_what_cleanup_frees() {
-  fixture_all
+  fixture_docker_df; fixture_caches
   mkfile "$SB/home/.cache/node-gyp/20.0.0/x" 5242880
-  mkfile "$SB/var/lib/docker/buildkit/x" 10485760
-  sed -i 's/Build Cache 2GB/Build Cache 2MB/; s/3GB/3MB/' "$SB/stubs/docker"
-  run_disk
-  # 2 MB build cache + 3 MB crossbuilder, decimal
-  grep -qE '^Docker .*up to 4 MiB' "$SB/out" || fail "Docker estimate" "$(cat "$SB/out")"
+  run_disk --all
+  # 11+3 MB cache, 10 MB dangling image, 5 MB volume, crossbuilder 3 GB capped at 2 GB: more than there is
+  grep -qE '^Docker .*up to 200 MiB' "$SB/out" || fail "Docker estimate" "$(cat "$SB/out")"
   grep -qE '^Caches .*up to [0-9]+ MiB' "$SB/out" || fail "cache estimate" "$(cat "$SB/out")"
-  assert_out_has "plus Docker leftovers whose size it cannot tell"
+  sed -i 's/^CROSSBUILDER=.*/CROSSBUILDER=/' "$SB/home/.config/devbox/vm-cleanup.conf"
+  run_disk --all
+  grep -qE '^Docker .*up to 27 MiB' "$SB/out" || fail "Docker estimate" "$(cat "$SB/out")"
+  assert_out_lacks "cannot tell"
   assert_exists .cache/node-gyp go/pkg/mod
+}
+
+test_disk_estimate_without_docker_details() {
+  fixture_caches; rm "$SB/sys/jq"
+  sed -i 's/^  "images -qf dangling=true").*/  "images -qf dangling=true") echo abc ;;/' "$SB/stubs/docker"
+  run_disk
+  assert_rc 0
+  assert_out_has "plus Docker leftovers whose size it cannot tell"
 }
 
 # A new vm-cleanup step must be assigned to an area in devbox-disk.
@@ -245,14 +271,17 @@ test_disk_uncovered_repo_shows_node_modules() {
 }
 
 test_disk_uncovered_docker_by_kind() {
-  fixture_disk; mkfile "$SB/var/lib/docker/containers/abc/json.log" 5242880
-  sed -i 's/echo "Build Cache 2GB"/printf "%s\\n" "Images 12.5GB" "Containers 0B" "Local Volumes 3.5GB" "Build Cache 2GB"/' "$SB/stubs/docker"
-  run_disk
-  uncovered | grep -q 'Docker images +11.6 GiB unused ones: pick in vm-cleanup -i' || fail "$(cat "$SB/out")"
-  uncovered | grep -q 'Docker volumes +3.3 GiB named ones are kept' || fail "$(cat "$SB/out")"
-  ! uncovered | grep -q 'containerd' || fail "Docker counted twice"
+  fixture_docker_df
+  sed -i 's/^CROSSBUILDER=.*/CROSSBUILDER=/' "$SB/home/.config/devbox/vm-cleanup.conf"
+  mkfile "$SB/var/lib/docker/containers/abc/json.log" 5242880
   run_disk --all
-  uncovered | grep -q '/var/lib/docker/containers +5 MiB no cleanup step; container logs' || fail "$(cat "$SB/out")"
+  local want
+  for want in 'Docker images +47 MiB unused ones' 'Docker containers +19 MiB no cleanup step' \
+      'Docker volumes +35 MiB named or in use' 'Docker build cache +14 MiB used in the last 7 days' \
+      'Docker, other data +56 MiB on disk, but not in' '/var/lib/docker/containers +5 MiB no cleanup step; container logs'; do
+    uncovered | grep -qF " $want" || fail "lacks: $want" "$(cat "$SB/out")"
+  done
+  ! uncovered | grep -q '^ /var/lib/docker/data' || fail "Docker counted twice"
 }
 
 test_disk_uncovered_docker_folders_when_docker_is_down() {
