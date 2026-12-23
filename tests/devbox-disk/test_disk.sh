@@ -61,7 +61,7 @@ test_disk_reports_growth_no_folder_explains() {
 # old, unused build cache goes, dangling images and unused anonymous volumes.
 fixture_docker_df() {
   fixture_docker
-  mkfile "$SB/var/lib/docker/data" 209715200
+  mkfile "$SB/var/lib/docker/data" 210239488   # 200.5 MiB: folders have no size on some file systems
   local now old; now=$(date -u '+%F %T'); old=$(date -u -d '10 days ago' '+%F %T')
   jq -n --slurpfile images "$SB/docker/images.json" --arg now "$now.1 +0000 UTC" --arg old "$old.1 +0000 UTC" '
     def cache(size; shared; used; at): {Size: size, Shared: shared, InUse: used, LastUsedAt: at, CreatedAt: $old};
@@ -294,7 +294,11 @@ test_disk_uncovered_uv_files_shared_with_a_venv() {
   mkfile "$SB/home/.cache/uv/archive/shared" 20971520; mkfile "$SB/home/.cache/uv/archive/own" 5242880
   mkdir -p "$SB/home/dev/app/.venv"; ln "$SB/home/.cache/uv/archive/shared" "$SB/home/dev/app/.venv/shared"
   run_disk --all
-  uncovered | grep -q '~/.cache/uv +20 MiB also used by venvs' || fail "$(cat "$SB/out")"
+  # du counts a hard-linked file where it finds it first, which depends on the
+  # file system. Either place is right, as long as the 20 MiB are listed once.
+  local lines; lines=$(uncovered | grep -E '^ ~/(\.cache/uv|dev/app) ')
+  [[ $lines == ' ~/.cache/uv +20 MiB also used by venvs'* || $lines == ' ~/dev/app +20 MiB your repo' ]] \
+    && [[ $(wc -l <<<"$lines") == 1 ]] || fail "$(cat "$SB/out")"
 }
 
 test_disk_uncovered_ide_data_with_the_ide_stopped() {

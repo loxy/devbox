@@ -1,0 +1,35 @@
+# Runs tests/run.sh (the tests, then shellcheck) on every pull request and on main.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04   # same release as the VM
+    timeout-minutes: 10
+    steps:
+      # Pinned to a commit: a tag can be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # Without these, tests/run.sh skips what needs them.
+      - name: Tools for the tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq jq mawk shellcheck
+          docker pull -q alpine
+      - name: tests/run.sh
+        shell: bash   # with pipefail, so tee doesn't hide a failure
+        run: tests/run.sh | tee "$RUNNER_TEMP/tests.log"
+      - name: Nothing was skipped
+        run: |
+          if grep '^skip' "$RUNNER_TEMP/tests.log"; then
+            echo "Everything the tests need should be installed here."
+            exit 1
+          fi
