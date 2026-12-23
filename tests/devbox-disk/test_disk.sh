@@ -281,6 +281,60 @@ test_disk_uncovered_index_of_a_running_ide_is_explained() {
   uncovered | grep -q 'IntelliJIdea2026.3 +5 MiB indexes: only while the IDE is stopped' || fail "$(cat "$SB/out")"
 }
 
+# --- history ---
+
+HIST=.local/state/devbox/disk-history.tsv
+# history_run <days ago> <used> <docker> <repos>, in KiB
+history_run() {
+  mkdir -p "$SB/home/.local/state/devbox"
+  printf '%s\t%s\t%s\t%s\t0\t0\t0\t0\t0\t0\t0\n' "$(( $(date +%s) - $1 * 86400 ))" "$2" "$3" "$4" >>"$SB/home/$HIST"
+}
+
+test_disk_compares_with_the_last_run_and_a_week_ago() {
+  history_run 20 1048576 0 0; history_run 9 5242880 0 0; history_run 3 8388608 0 1048576
+  run_disk
+  assert_out_has "since the last run, 3 days ago: +2.0 GiB (Repos -1.0 GiB)"
+  assert_out_has "since the run 9 days ago: +5.0 GiB"
+  assert_eq "$(wc -l <"$SB/home/$HIST")" 4
+}
+
+# The clock can be ahead before chrony corrects it.
+test_disk_history_ignores_runs_from_the_future() {
+  history_run 3 8388608 0 0; history_run -30 1048576 0 0
+  run_disk
+  assert_out_has "since the last run, 3 days ago: +2.0 GiB"
+}
+
+test_disk_history_survives_broken_lines() {
+  history_run 3 8388608 0 0; printf 'garbage\n\n17\t\n%s\t5\tab\t0\n' "$(date +%s)" >>"$SB/home/$HIST"
+  run_disk
+  assert_rc 0
+  assert_out_has "since the last run, 3 days ago: +2.0 GiB"
+}
+
+test_disk_history_without_root_compares_the_total_only() {
+  history_run 3 8388608 8388608 0; touch "$SB/no-sudo"
+  run_disk
+  grep -qx '  since the last run, 3 days ago: +2.0 GiB' "$SB/out" || fail "$(cat "$SB/out")"
+}
+
+test_disk_history_view() {
+  run_disk history
+  assert_out_has "No runs yet"
+  history_run 9 5242880 0 0; history_run 3 8388608 2097152 0
+  run_disk history
+  assert_rc 0
+  assert_out_has "8.0 GiB used  +3.0 GiB (Docker +2.0 GiB)"
+  assert_eq "$(wc -l <"$SB/out")" 2
+}
+
+test_disk_remembers_only_full_reports() {
+  run_disk; run_disk
+  assert_eq "$(grep -c '^[0-9]' "$SB/home/$HIST")" 2
+  run_disk docker; run_disk --write-baseline --force; touch "$SB/no-sudo"; run_disk
+  assert_eq "$(grep -c '^[0-9]' "$SB/home/$HIST")" 2
+}
+
 test_disk_baseline_keeps_three_columns() {
   fixture_disk; run_disk --write-baseline --force
   ! grep -vP '^(#.*|[a-z]+\t[^\t]+\t[0-9]+)$' "$SB/baseline.tsv" || fail "malformed lines"

@@ -6,6 +6,7 @@
 #   devbox-disk --all     the same, with every path from 1 MiB up
 #   devbox-disk AREA      one area in depth: docker repos jetbrains claude
 #                         toolchains caches home os other
+#   devbox-disk history   the last 20 runs, and what changed from one to the next
 #   devbox-disk --write-baseline [--force]
 #                         record this VM as the reference (lib/disk-baseline.tsv,
 #                         in git). Only on a freshly provisioned VM.
@@ -19,8 +20,9 @@ for arg in "$@"; do
   case "$arg" in
     --all) ALL=1 ;;
     --write-baseline) MODE="write" ;;
+    history) MODE="history" ;;
     --force) FORCE=1 ;;
-    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     docker|repos|jetbrains|claude|toolchains|caches|home|os|other) MODE=area AREA=$arg ;;
     *) echo "unknown argument: $arg (see devbox-disk --help)" >&2; exit 2 ;;
   esac
@@ -42,6 +44,18 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # Docker's data folder can be moved (data-root in daemon.json).
 have docker && DOCKER_DATA=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null)
 [[ ${DOCKER_DATA:-} == /* ]] || DOCKER_DATA=/var/lib/docker
+
+if [[ $MODE == history ]]; then
+  prev=
+  while IFS= read -r line; do
+    IFS=$'\t' read -r t used _ <<<"$line"
+    printf '%(%F %H:%M)T  %9s used' "$t" "$(disk_signed "$used" | tr -d +)"
+    [[ -n $prev ]] && printf '  %s' "$(disk_change "$prev" "$line")"
+    echo; prev=$line
+  done < <(grep -P '^[0-9]+(\t[0-9]+)+$' "$DISK_HISTORY" 2>/dev/null | tail -20)
+  [[ -n $prev ]] || echo "No runs yet: run devbox-disk first."
+  exit 0
+fi
 
 DISK_SUDO=() ROOT_OK=0
 disk_can_root && { DISK_SUDO=(sudo -n); ROOT_OK=1; }
@@ -184,6 +198,7 @@ fi
 base_used=$(disk_header "$DISK_BASELINE" used_kib 2>/dev/null)
 [[ $base_used =~ ^[0-9]+$ ]] || { echo "no baseline: $DISK_BASELINE" >&2; exit 1; }
 
+last=$(disk_history_find 0) week=$(disk_history_find 604800)
 # For the short line elsewhere and the next comparison; before any output, so
 # that `devbox-disk | head` is remembered too. Not after a crawl without root: it would show
 # Docker as shrunk.
@@ -192,10 +207,15 @@ if (( ROOT_OK )); then
   { printf '# time\t%s\n# used_kib\t%s\n' "$(date +%s)" "$used"
     LC_ALL=C awk -F'\t' -v OFS='\t' '{ s[$1] += $3 } END { for (a in s) print a, "-", s[a] }' "$TMPD/now"
   } >"$DISK_LAST"
+  disk_history_add "$used" "$TMPD/now"
 fi
 
 disk_reasons "$(grep -s '^JetBrains indexes skipped' "$TMPD/notes")" >"$TMPD/reasons"
 echo "$(disk_signed $(( used - base_used ))) since baseline ($(disk_signed "$base_used" | tr -d +) → $(disk_signed "$used" | tr -d +) used)"
+areas=; (( ROOT_OK )) || areas=total   # unmeasured areas would look shrunk
+now_line=$(DISK_HISTORY=$TMPD/history; disk_history_add "$used" "$TMPD/now"; tail -1 "$DISK_HISTORY")
+[[ -n $last ]] && echo "  since the last run, $(disk_ago "${last%%$'\t'*}"): $(disk_change "$last" "$now_line" $areas)"
+[[ -n $week && $week != "$last" ]] && echo "  since the run $(disk_ago "${week%%$'\t'*}"): $(disk_change "$week" "$now_line" $areas)"
 no_root_warning; other_disk_note
 echo
 for a in "${DISK_AREAS[@]}"; do

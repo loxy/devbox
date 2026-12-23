@@ -15,6 +15,7 @@ devbox-disk             # growth by area, with the biggest paths
 devbox-disk --all       # every path from 1 MiB up
 devbox-disk docker      # one area in depth: images, volumes, folders
 devbox-disk repos       # each repo, with its node_modules and .git share
+devbox-disk history     # the last 20 runs and what changed between them
 ```
 
 The column "vm-cleanup could free" says whether a cleanup is worth it. The rest is
@@ -30,6 +31,9 @@ growth no step covers, with the reason:
 - **no cleanup step**: a candidate for a new step in `vm-cleanup`, if it grows on
   several VMs or comes back.
 - **kept on purpose**, **your repo**, Docker images and volumes: your decision.
+
+Each run is remembered (`~/.local/state/devbox/disk-history.tsv`), so the report also
+shows the growth since the last run and since a week ago. Run it about once a week.
 
 - **It crawls the whole disk** (`du`, as root through `sudo -n`), not a list of known
   places. Each folder counts once. A folder no rule knows shows up under "Other"

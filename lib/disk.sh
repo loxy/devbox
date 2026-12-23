@@ -7,6 +7,7 @@ DISK_LIB_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 DISK_ROOT=                                     # prefix of the crawled tree; only tests set it
 DISK_BASELINE=$DISK_LIB_DIR/disk-baseline.tsv  # in git: the same reference for every VM
 DISK_LAST=$HOME/.local/state/devbox/disk-last.tsv   # area sizes of the last devbox-disk run
+DISK_HISTORY=$HOME/.local/state/devbox/disk-history.tsv   # one line per run: time, used, areas
 DISK_AREAS=(docker repos jetbrains claude toolchains caches home os other)
 DISK_COVERED=   # file with what vm-cleanup would delete, see disk_covered
 
@@ -174,6 +175,39 @@ disk_ago() {   # epoch -> "3 days ago"
   if   (( h < 1 ));  then echo "less than an hour ago"
   elif (( h < 48 )); then echo "$h h ago"
   else echo "$(( h / 24 )) days ago"; fi
+}
+
+# History: a header line with the column names, then one line per run.
+disk_history_add() {  # $1 used, $2 crawl result
+  mkdir -p "$(dirname "$DISK_HISTORY")"
+  [[ -s $DISK_HISTORY ]] || { printf '#time\tused'; printf '\t%s' "${DISK_AREAS[@]}"; echo; } >"$DISK_HISTORY"
+  LC_ALL=C awk -F'\t' -v t="$(date +%s)" -v used="$1" -v areas="${DISK_AREAS[*]}" '
+    { s[$1] += $3 }
+    END { n = split(areas, a, " "); line = t "\t" used
+      for (i = 1; i <= n; i++) line = line "\t" (s[a[i]] + 0)
+      print line }' "$2" >>"$DISK_HISTORY"
+}
+
+# Growth from history line $1 to line $2 as "+5.0 GiB (Docker +4.0 GiB, ...)":
+# the three areas that changed most, if by 100 MiB or more. $3 = total: no areas.
+disk_change() {
+  local -a a b; local i d parts=
+  IFS=$'\t' read -ra a <<<"$1"; IFS=$'\t' read -ra b <<<"$2"
+  [[ ${3:-} == total ]] || while read -r _ i d; do
+    parts+="${parts:+, }$(disk_area_name "${DISK_AREAS[i]}") $(disk_signed "$d")"
+  done < <(for i in "${!DISK_AREAS[@]}"; do
+      d=$(( ${b[i+2]:-0} - ${a[i+2]:-0} ))
+      (( ${d#-} >= 102400 )) && echo "${d#-} $i $d"
+    done | sort -rn | head -3)
+  echo "$(disk_signed $(( b[1] - a[1] )))${parts:+ ($parts)}"
+}
+
+# Newest run at least $1 seconds old. The VM clock can be wrong after the host
+# slept, so runs "from the future" are skipped.
+disk_history_find() {
+  [[ -r $DISK_HISTORY ]] || return 0
+  LC_ALL=C awk -F'\t' -v max=$(( $(date +%s) - $1 )) \
+    '/^[0-9]+(\t[0-9]+)+$/ && $1 <= max && $1 >= best { best = $1; line = $0 } END { if (line) print line }' "$DISK_HISTORY"
 }
 
 # One line for doctor and vm-cleanup: the growth as of now (from df), and the
