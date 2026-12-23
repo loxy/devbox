@@ -15,33 +15,65 @@ devbox-disk             # growth by area, with the biggest paths
 devbox-disk --all       # every path from 1 MiB up
 devbox-disk docker      # one area in depth: images, volumes, folders
 devbox-disk repos       # each repo, with its node_modules and .git share
+devbox-disk history     # the last 20 runs and what changed between them
 ```
 
-The column "vm-cleanup could free" says whether a cleanup is worth it. The rest is
-yours to decide: remove images, volumes or repos, or grow the disk. It is an upper
-limit: Docker build cache younger than 7 days stays, for example. Lines starting with
-"not counted" name what is missing from it, such as JetBrains indexes while the IDE
-backend runs. Stopped containers are never removed by `vm-cleanup`, and each keeps its
-image: `devbox-disk docker` lists them.
+Run it about once a week, and whenever the disk jumps. Shortened, with example
+numbers:
 
-- **It crawls the whole disk** (`du`, as root through `sudo -n`), not a list of known
-  places. Each folder counts once. A folder no rule knows shows up under "Other"
-  with its path.
-- **Docker** is root-only, and current versions keep images in `/var/lib/containerd`,
-  not `/var/lib/docker`. Both count. Without root access the report says that Docker
-  was not measured instead of showing 0.
+```
++46.0 GiB since baseline (4.7 GiB → 50.7 GiB used)
+  since the last run, 6 days ago: +5.2 GiB (Docker +4.0 GiB, Repos +1.2 GiB)
+
+                 baseline        now      growth   vm-cleanup could free
+Docker              0 MiB   19.0 GiB   +19.0 GiB   up to 3.0 GiB
+Repos               0 MiB   10.0 GiB   +10.0 GiB   -
+
+Grew, but vm-cleanup --apply --deep doesn't free it:
+  Docker images       +12.5 GiB   unused ones: pick in vm-cleanup -i
+  ~/.cache/foo         +4.1 GiB   no cleanup step
+  ~/dev/shop           +3.2 GiB   your repo; node_modules 2.9 GiB
+```
+
+How to read it:
+
+- **"vm-cleanup could free"** says whether a cleanup is worth it. Lines starting with
+  "not counted" name what is missing from it, such as JetBrains indexes while the IDE
+  backend runs.
+- **"no cleanup step"** marks a candidate for a new step, if it comes back or grows on
+  several VMs. Find out what the folder is first.
+- **"kept on purpose"**, **"your repo"** and Docker images are your decision: remove
+  them yourself, or grow the disk.
 - **"Not in folders"** is growth `df` sees but no folder explains, such as deleted
   files a process still holds open.
-- `devbox-doctor` and `vm-cleanup` print the growth in one line. They don't crawl:
-  the areas in that line come from the last `devbox-disk` run. The line shows its age,
-  and how much changed since if that is 1 GiB or more.
+
+Docker needs a closer look, because its folders don't say what is in them:
+
+- The estimate counts what the steps really delete: build cache that is old and not
+  shared with an image, dangling images, unused anonymous volumes.
+- `vm-cleanup` never removes stopped containers, and each keeps its image on disk.
+  `devbox-disk docker` lists them.
+- **"Docker, other data"** is on disk but missing from `docker system df`.
+- Current versions keep images in `/var/lib/containerd`, not `/var/lib/docker`. Both
+  count. They are root-only: without root access the report says that Docker was not
+  measured instead of showing 0.
+
+`devbox-disk` crawls the whole disk (`du`, as root through `sudo -n`), not a list of
+known places, so a full disk can take a while. A folder no rule knows shows up under
+"Other" with its path. It deletes nothing.
+
+`devbox-doctor` and `vm-cleanup` print the growth in one line without crawling. The
+areas in that line come from the last `devbox-disk` run. The line shows its age, and
+how much changed since if that is 1 GiB or more.
 
 ### The baseline
 
 `lib/disk-baseline.tsv` is in git, so every VM has the same reference, including VMs
 that were never measured when they were new. Tool versions and CPU architecture
-shift it by a few hundred MB, so read it as an indicator. To renew it, create a new
-VM, run this before anything else, and commit the diff:
+shift it by a few hundred MB, so read it as an indicator. The current one also holds
+a second Claude Code version and its staging folder (about 0.4 GiB): Claude Code had
+already updated itself. To renew it, create a new VM, run this before anything else,
+and commit the diff:
 
 ```bash
 devbox-disk --write-baseline --force
@@ -200,6 +232,8 @@ PROJECT_ROOT=$HOME/dev
 
 ## When cleaning isn't enough
 
+Run `devbox-disk` first: it shows whether the space went to something you can remove.
+
 A light VM settles around **30 GB**: OS and Docker images (~9 GB), repos with
 `node_modules` (~7 GB), the IDE backend and data (~6 GB), and toolchains (~5 GB).
 With several Docker-based projects and Claude Code agents working in parallel,
@@ -232,9 +266,10 @@ checklist, the run loop, the health check and the report. The steps live in
 | `jetbrains.sh` | IDE detection, indexes, old backends and IDE versions |
 
 A step is two functions. `scan_<area>` decides whether it applies and registers
-it with `add <id> <safe|deep> <description> <size hint>`, filling the arrays the
-step will work on. `run_<id>` does the work. It runs in a subshell, so it may
-`cd`, and a non-zero status counts as a failed step. To add a step, write both
+it with `add <id> <safe|deep> <description> <size hint> [path...]`, filling the
+arrays the step will work on. The paths are what it will delete: `devbox-disk`
+needs them to tell which growth no step covers. `run_<id>` does the work. It runs
+in a subshell, so it may `cd`, and a non-zero status counts as a failed step. To add a step, write both
 functions and put the scan into the list in `bin/vm-cleanup`. That list sets the
 order in the checklist and in a run. Also assign the step to an area in
 `step_area` in `bin/devbox-disk`; a test fails if you forget.
@@ -242,6 +277,23 @@ order in the checklist and in a run. Also assign the step to an area in
 All access to processes goes through four functions in `common.sh` (`all_exes`,
 `proc_info`, `proc_tree`, `proc_cmdline`). Read running processes only through
 them, so the tests can fake them.
+
+### Changing devbox-disk
+
+`bin/devbox-disk` handles the arguments, asks `vm-cleanup --list` and Docker what a
+cleanup would free, and prints the report. `lib/disk.sh` holds the rest, shared with
+`devbox-doctor` and `vm-cleanup`:
+
+| Function | What it decides |
+|---|---|
+| `disk_rules` | which area a folder belongs to, and how deep the report names it |
+| `disk_reasons` | why growth stays; a path without an entry shows "no cleanup step" |
+| `disk_line` | the short line in `devbox-doctor` and `vm-cleanup` |
+
+If you change the depth or paths in `disk_rules`, renew the baseline: its paths no
+longer match otherwise. The awk code must run on mawk, Ubuntu's default, as well as
+gawk. Runs are stored in `~/.local/state/devbox/` (`disk-last.tsv` and
+`disk-history.tsv`), and deleting them only loses the history.
 
 ### Tests
 

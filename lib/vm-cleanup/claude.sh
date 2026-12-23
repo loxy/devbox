@@ -26,11 +26,11 @@ scan_claude_tmp() {
     mapfile -t CLAUDE_ROOT < <(find "${CLAUDE_STALE[@]}" "${ROOT_LEFT[@]}" -print 2>/dev/null)
     add claudetmp safe \
       "Claude Code temp idle ${CLAUDE_TMP_KEEP_DAYS}d+ (${#CLAUDE_STALE[@]} entries)" \
-      "$(size "${CLAUDE_STALE[@]}")"
+      "$(size "${CLAUDE_STALE[@]}")" "${CLAUDE_STALE[@]}"
   fi
   if (( ${#CLAUDE_ROOT[@]} )); then
     if (( INTERACTIVE )); then
-      add claudetmproot deep "root-owned Claude temp leftovers (sudo)" "$(size "${CLAUDE_ROOT[@]}")"
+      add claudetmproot deep "root-owned Claude temp leftovers (sudo)" "$(size "${CLAUDE_ROOT[@]}")" "${CLAUDE_ROOT[@]}"
     else
       note "${#CLAUDE_ROOT[@]} root-owned dirs in idle Claude temp (written by Docker containers, $(size "${CLAUDE_ROOT[@]}")): vm-cleanup -i removes them with sudo"
     fi
@@ -71,6 +71,6 @@ scan_claude_versions() {
     CLAUDE_OLD+=("$v")
   done
   (( ${#CLAUDE_OLD[@]} )) || return 0
-  add claudever safe "old Claude Code versions (${#CLAUDE_OLD[@]}; ${cur##*/} kept)" "$(size "${CLAUDE_OLD[@]}")"
+  add claudever safe "old Claude Code versions (${#CLAUDE_OLD[@]}; ${cur##*/} kept)" "$(size "${CLAUDE_OLD[@]}")" "${CLAUDE_OLD[@]}"
 }
 run_claudever() { rm -f "${CLAUDE_OLD[@]}"; }

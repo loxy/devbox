@@ -21,9 +21,16 @@ proc_cmdline() { tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null; }
 exe_running() { cut -d' ' -f2- <<<"$2" | grep -qxF -- "$1"; }
 
 # Step registry. A step is registered by its scan_* function with
-#   add <id> <safe|deep> <description> <size hint>
+#   add <id> <safe|deep> <description> <size hint> [path...]
 # and done by the function run_<id>, which runs in a subshell (so it may cd or
 # exit) and uses the arrays its scan filled in. Non-zero status = failed.
+# The paths are what the step deletes; devbox-disk uses them to tell which
+# growth no step covers. Docker steps have none (only Docker knows).
 S_ID=() S_TIER=() S_DESC=() S_HINT=() NOTES=()
-add() { S_ID+=("$1"); S_TIER+=("$2"); S_DESC+=("$3"); S_HINT+=("$4"); }
+S_PATH=() S_PATH_ID=()   # one entry per path, and the step it belongs to
+add() {
+  local id=$1 p
+  S_ID+=("$1"); S_TIER+=("$2"); S_DESC+=("$3"); S_HINT+=("$4"); shift 4
+  for p in "$@"; do S_PATH+=("$p"); S_PATH_ID+=("$id"); done
+}
 note() { NOTES+=("$1"); }

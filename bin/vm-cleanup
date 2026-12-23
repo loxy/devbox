@@ -23,7 +23,8 @@ for arg in "$@"; do
     --deep)  DEEP=1 ;;
     -i|--interactive) INTERACTIVE=1 ;;
     # For devbox-disk: "id<TAB>tier<TAB>size hint" for every step, then the notes
-    # (why a step is missing) as "note<TAB>-<TAB>text". Runs nothing.
+    # (why a step is missing) as "note<TAB>-<TAB>text", then what the steps
+    # delete as "path<TAB>id<TAB>path". Runs nothing.
     --list) LIST=1 DEEP=1 ;;
     -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
@@ -96,6 +97,7 @@ done
 if (( LIST )); then
   for i in "${!S_ID[@]}"; do printf '%s\t%s\t%s\n' "${S_ID[i]}" "${S_TIER[i]}" "${S_HINT[i]}"; done
   for n in "${NOTES[@]}"; do printf 'note\t-\t%s\n' "$n"; done
+  for i in "${!S_PATH[@]}"; do printf 'path\t%s\t%s\n' "${S_PATH_ID[i]}" "${S_PATH[i]}"; done
   exit 0
 fi
 

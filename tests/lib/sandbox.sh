@@ -175,6 +175,9 @@ case "$*" in
   "images -qf dangling=true") cat "$D/dangling" 2>/dev/null | cut -c8-19 ;;
   "images -q --no-trunc -f dangling=true") cat "$D/dangling" 2>/dev/null ;;
   "system df -v --format {{json .Images}}") cat "$D/images.json" 2>/dev/null || echo '[]' ;;
+  "system df -v --format {{json .}}")   # $D/df.json, or just the images
+    if [[ -f $D/df.json ]]; then cat "$D/df.json"; else
+      { cat "$D/images.json" 2>/dev/null || echo '[]'; } | jq '{Images: ., Containers: [], Volumes: [], BuildCache: []}'; fi ;;
   "image inspect -f {{.Id}} "*)
     shift 4; for n in "$@"; do awk -v n="$n" '{ for (i = 2; i <= NF; i++) if ($i == n) print $1 }' "$D/names"; done ;;
   "image inspect -f "*)
