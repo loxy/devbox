@@ -136,16 +136,30 @@ sudo hwclock --systohc
 ## IDE: JetBrains Gateway / Remote Development
 
 The IDE **backend** runs in the VM and the host runs only the UI client.
-`create-vm.sh` already wrote the SSH entry:
 
-1. JetBrains Gateway, or IntelliJ → *Remote Development* → SSH → host `devbox-dev`.
+1. JetBrains Gateway, or IntelliJ → *Remote Development* → SSH → *New Connection*,
+   and fill in the form:
+
+   | Field | Value |
+   |---|---|
+   | Username | `ubuntu`: the account on the VM, the only one |
+   | Host | the VM's IP: `multipass info dev` (`create-vm.sh` prints it at the end) |
+   | Port | `22` |
+   | Specify private key | ticked: `~/.ssh/devbox_ed25519` (the key `create-vm.sh` made) |
+
+   `devbox-dev` is only an alias in the host's `~/.ssh/config`, so that
+   `ssh devbox-dev` works; it is not an account. Put it, or the IP, in *Username* and
+   the check fails with `Failed to connect to IDE backend: Invalid credentials`. The
+   VM's sshd log (`sudo journalctl -u ssh`) then says `Invalid user …`.
 2. Pick the IDE. The **backend downloads into the VM, about 4 GB** under
    `~/.cache/JetBrains/RemoteDev/dist`. It lives in a cache folder but it is the IDE
    itself, so cleanup must never delete it (see [maintenance](maintenance.md)).
 3. Open a project under `/home/ubuntu/dev/...`.
 
 Multipass can assign a new IP after a host reboot. When `ssh devbox-dev` stops
-connecting, run `host/update-ssh-config.sh dev` on the host.
+connecting, run `host/update-ssh-config.sh dev` on the host. That only fixes
+`~/.ssh/config`: Gateway keeps its own copy of the host in its saved connection, so
+edit the IP there too.
 
 Plugins with a separate client part (e.g. *Go for JetBrains Client*) can log
 compatibility warnings in the client. If the language features work, the warning is
