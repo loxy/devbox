@@ -302,6 +302,10 @@ tests/run.sh            # all tests, then shellcheck (if installed, or via Docke
 tests/run.sh uv         # only tests whose name contains "uv"
 ```
 
+GitHub runs the same on every pull request and on `main`
+(`.github/workflows/tests.yml`). There a skipped test counts as a failure, because
+everything the tests need is installed.
+
 Each test runs a command in its own sandbox (`tests/lib/sandbox.sh`):
 
 - **Files:** `HOME` and `TMPDIR` point into the sandbox, and the environment is
