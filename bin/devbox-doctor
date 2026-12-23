@@ -42,6 +42,13 @@ free=$(df -h --output=avail / | tail -1 | tr -d ' ')
 if   (( pct >= 90 )); then fail "/ is ${pct}% full (${free} free)" "vm-cleanup -i"
 elif (( pct >= 80 )); then warn "/ is ${pct}% full (${free} free)" "vm-cleanup -i"
 else ok "/ is ${pct}% full (${free} free)"; fi
+# shellcheck source=../lib/disk.sh
+if source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/disk.sh" 2>/dev/null; then
+  disk_test_hooks
+  if line=$(disk_line); then ok "$line"; else warn "$line" "git -C ~/dev/devbox checkout lib/disk-baseline.tsv"; fi
+else
+  warn "can't compare with the disk baseline" "bash ~/dev/devbox/bootstrap.sh   (links the devbox commands)"
+fi
 
 section "Docker"
 if ! have docker; then

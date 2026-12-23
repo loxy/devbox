@@ -41,12 +41,13 @@ test_uv_skipped_while_a_uv_process_holds_the_lock() {
   assert_exists .cache/uv/archive/x
 }
 
+# secs: SECONDS counts clock ticks, so an instant step can read 1.
 test_uv_run_skips_if_the_lock_is_taken_after_the_scan() {
   fixture_caches
   hold_uv_lock
   local out; out=$(in_sandbox 'UV_LOCK=$HOME/.cache/uv/.lock; time_start=$SECONDS; run_uv; echo "rc=$? secs=$((SECONDS - time_start))"')
   release_uv_lock
-  [[ $out == *"skipped: a running uv process"*"rc=0 secs=0" ]] || fail "got: $out"
+  [[ $out == *"skipped: a running uv process"*"rc=0 secs="[01] ]] || fail "got: $out"
   assert_not_called "uv cache clean"
 }
 

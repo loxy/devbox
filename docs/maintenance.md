@@ -5,6 +5,51 @@ Docker build caches, IDE indexes, old toolchain versions. `vm-cleanup` removes t
 without touching anything that would cost you more than a re-download, and knows
 which look-alike folders it must never delete.
 
+## What fills the disk: devbox-disk
+
+"72% full" doesn't say what to do. `devbox-disk` compares the disk with a freshly
+provisioned devbox and shows what grew:
+
+```bash
+devbox-disk             # growth by area, with the biggest paths
+devbox-disk --all       # every path from 1 MiB up
+devbox-disk docker      # one area in depth: images, volumes, folders
+devbox-disk repos       # each repo, with its node_modules and .git share
+```
+
+The column "vm-cleanup could free" says whether a cleanup is worth it. The rest is
+yours to decide: remove images, volumes or repos, or grow the disk. It is an upper
+limit: Docker build cache younger than 7 days stays, for example. Lines starting with
+"not counted" name what is missing from it, such as JetBrains indexes while the IDE
+backend runs. Stopped containers are never removed by `vm-cleanup`, and each keeps its
+image: `devbox-disk docker` lists them.
+
+- **It crawls the whole disk** (`du`, as root through `sudo -n`), not a list of known
+  places. Each folder counts once. A folder no rule knows shows up under "Other"
+  with its path.
+- **Docker** is root-only, and current versions keep images in `/var/lib/containerd`,
+  not `/var/lib/docker`. Both count. Without root access the report says that Docker
+  was not measured instead of showing 0.
+- **"Not in folders"** is growth `df` sees but no folder explains, such as deleted
+  files a process still holds open.
+- `devbox-doctor` and `vm-cleanup` print the growth in one line. They don't crawl:
+  the areas in that line come from the last `devbox-disk` run. The line shows its age,
+  and how much changed since if that is 1 GiB or more.
+
+### The baseline
+
+`lib/disk-baseline.tsv` is in git, so every VM has the same reference, including VMs
+that were never measured when they were new. Tool versions and CPU architecture
+shift it by a few hundred MB, so read it as an indicator. To renew it, create a new
+VM, run this before anything else, and commit the diff:
+
+```bash
+devbox-disk --write-baseline --force
+```
+
+The file is public. It names standard folders only, never repos or other folders in
+your home.
+
 ## Usage
 
 ```bash
@@ -19,7 +64,7 @@ and the images listed in `KEEP_IMAGES` still exist. The script exits 1 if a step
 the health check failed, and appends a line to `~/.local/state/vm-cleanup.log`. That
 log shows how fast the disk fills up again.
 
-To find what else is big: `ncdu ~` or `sudo ncdu -x /`. Use the arrow keys to move,
+To find what else is big, run `devbox-disk`. To look around by hand: `ncdu ~` or `sudo ncdu -x /`. Use the arrow keys to move,
 `d` to delete (it asks first) and `q` to quit.
 
 ## What it cleans
@@ -191,7 +236,8 @@ it with `add <id> <safe|deep> <description> <size hint>`, filling the arrays the
 step will work on. `run_<id>` does the work. It runs in a subshell, so it may
 `cd`, and a non-zero status counts as a failed step. To add a step, write both
 functions and put the scan into the list in `bin/vm-cleanup`. That list sets the
-order in the checklist and in a run.
+order in the checklist and in a run. Also assign the step to an area in
+`step_area` in `bin/devbox-disk`; a test fails if you forget.
 
 All access to processes goes through four functions in `common.sh` (`all_exes`,
 `proc_info`, `proc_tree`, `proc_cmdline`). Read running processes only through
@@ -204,13 +250,15 @@ tests/run.sh            # all tests, then shellcheck (if installed, or via Docke
 tests/run.sh uv         # only tests whose name contains "uv"
 ```
 
-Each test runs `vm-cleanup` in its own sandbox (`tests/lib/sandbox.sh`):
+Each test runs a command in its own sandbox (`tests/lib/sandbox.sh`):
 
 - **Files:** `HOME` and `TMPDIR` point into the sandbox, and the environment is
   cleared. Everything the script touches derives from those two. A step that
   used an absolute path would not be caught, so don't write one.
 - **Tools:** `PATH` holds only stub commands (`docker`, `npm`, `uv`, `sudo`,
   `whiptail`, …) that log their calls, plus harmless system tools.
+- **Disk:** `devbox-disk` crawls the sandbox instead of `/`. A `du` on any path outside
+  the sandbox is refused and fails the test.
 - **Processes:** they come from a table, through `VMC_TEST_HOOKS`, which the
   script honors only inside a sandbox. `kill` is replaced as well: any signal the
   script tries to send fails the test. The fake PIDs lie above the kernel's

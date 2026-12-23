@@ -10,18 +10,21 @@
 #                         also JetBrains indexes + old IDE versions, Go module
 #                         cache, unused mise/Volta toolchains, anonymous volumes
 #
-# To explore what else is big: ncdu ~   or   sudo ncdu -x /
+# What else is big, and since when: devbox-disk. To explore: ncdu ~   or   sudo ncdu -x /
 # History of runs: ~/.local/state/vm-cleanup.log   Exit code 1 = a step or health check failed.
 # Per-machine settings: ~/.config/devbox/vm-cleanup.conf (see docs/maintenance.md)
 set -uo pipefail
 shopt -s nullglob
 
-APPLY=0 DEEP=0 INTERACTIVE=0
+APPLY=0 DEEP=0 INTERACTIVE=0 LIST=0
 for arg in "$@"; do
   case "$arg" in
     --apply) APPLY=1 ;;
     --deep)  DEEP=1 ;;
     -i|--interactive) INTERACTIVE=1 ;;
+    # For devbox-disk: "id<TAB>tier<TAB>size hint" for every step, then the notes
+    # (why a step is missing) as "note<TAB>-<TAB>text". Runs nothing.
+    --list) LIST=1 DEEP=1 ;;
     -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -65,6 +68,8 @@ source "$LIB_DIR/docker.sh" || missing docker.sh
 source "$LIB_DIR/claude.sh" || missing claude.sh
 # shellcheck source=../lib/vm-cleanup/jetbrains.sh
 source "$LIB_DIR/jetbrains.sh" || missing jetbrains.sh
+# shellcheck source=../lib/disk.sh
+source "$LIB_DIR/../disk.sh" || missing ../disk.sh
 
 # Tests only: a file that replaces functions (process access, ...). Honored only
 # inside a test sandbox, where HOME lies next to the file. Anywhere else a stray
@@ -87,6 +92,12 @@ for scan in scan_npm scan_docker_caches scan_gobuild scan_node_compile_cache \
             scan_jetbrains scan_gomod scan_mise scan_volta scan_docker_images; do
   "$scan"
 done
+
+if (( LIST )); then
+  for i in "${!S_ID[@]}"; do printf '%s\t%s\t%s\n' "${S_ID[i]}" "${S_TIER[i]}" "${S_HINT[i]}"; done
+  for n in "${NOTES[@]}"; do printf 'note\t-\t%s\n' "$n"; done
+  exit 0
+fi
 
 (( ${#S_ID[@]} )) || { echo "Nothing to clean."; exit 0; }
 
@@ -133,6 +144,7 @@ fi
 FAILED=0
 before=$(used)
 echo "Disk before: $before"
+echo "             $(disk_line)"
 (( APPLY )) || echo "Dry run — pass --apply to clean, or -i to pick steps."
 echo
 ran=()

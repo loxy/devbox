@@ -5,7 +5,7 @@
 # fake HOME and TMPDIR, stub commands, fake processes; any signal the script
 # tries to send fails the test. See sandbox.sh for what is and isn't enforced.
 # A test can add shell commands to CLEANUP; they run even if it fails.
-# Also lints bin/vm-cleanup with shellcheck, if installed (or via Docker).
+# Also lints the commands with shellcheck, if installed (or via Docker).
 set -uo pipefail
 cd "$(dirname "$0")" || exit 2
 filter=${1:-}
@@ -13,7 +13,7 @@ source lib/sandbox.sh
 source lib/assert.sh
 
 pass=0 failed=() skipped=0
-for file in vm-cleanup/test_*.sh; do
+for file in */test_*.sh; do
   # shellcheck source=/dev/null
   source "$file"
   for t in $(declare -F | awk '{ print $3 }' | grep '^test_'); do
@@ -33,7 +33,7 @@ for file in vm-cleanup/test_*.sh; do
   done
 done
 
-lint=(-x -P SCRIPTDIR -S warning bin/vm-cleanup)
+lint=(-x -P SCRIPTDIR -S warning bin/vm-cleanup bin/devbox-disk bin/devbox-doctor)
 if [[ -z $filter ]]; then
   if command -v shellcheck >/dev/null; then
     (cd .. && shellcheck "${lint[@]}") && echo "ok    shellcheck" || failed+=(shellcheck)
