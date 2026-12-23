@@ -195,3 +195,39 @@ test_disk_guard_catches_a_scan_of_the_real_disk() {
   if (run_disk) >/dev/null 2>&1; then fail "a crawl of / went unnoticed"; fi
   [[ -s $SB/escapes ]] || fail "not recorded"
 }
+
+test_cleanup_prints_growth_without_crawling_or_writing() {
+  fixture_caches
+  run_vmc
+  assert_out_has "+5.0 GiB since baseline (devbox-disk shows where)"
+  assert_gone .local/state/devbox
+}
+
+test_cleanup_line_names_areas_of_the_last_crawl() {
+  fixture_caches; mkdir -p "$SB/home/.local/state/devbox"
+  printf 'docker\t(rest)\t1048576\n' >>"$SB/baseline.tsv"
+  printf '# time\t%s\ndocker\t-\t4194304\nrepos\t-\t2097152\ncaches\t-\t5\n' "$(( $(date +%s) - 72 * 3600 ))" \
+    >"$SB/home/$LAST"
+  run_vmc
+  assert_out_has "+5.0 GiB since baseline (Docker +3.0 GiB, Repos +2.0 GiB, devbox-disk ran 3 days ago)"
+}
+
+test_doctor_prints_growth_and_stays_read_only() {
+  local before; before=$(sandbox_state | sed '/^--- calls/,$d')
+  run_cmd "$REPO_DIR/bin/devbox-doctor"
+  assert_out_has "+5.0 GiB since baseline"
+  assert_eq "$(sandbox_state | sed '/^--- calls/,$d')" "$before"
+}
+
+test_cleanup_line_says_when_the_last_crawl_is_outdated() {
+  fixture_caches; mkdir -p "$SB/home/.local/state/devbox"
+  printf '# time\t%s\n# used_kib\t20971520\ndocker\t-\t10485760\n' "$(date +%s)" >"$SB/home/$LAST"
+  run_vmc
+  assert_out_has "(Docker +10.0 GiB, devbox-disk ran less than an hour ago, -10.0 GiB since then)"
+}
+
+test_doctor_warns_without_a_baseline() {
+  rm "$SB/baseline.tsv"
+  run_cmd "$REPO_DIR/bin/devbox-doctor"
+  grep -q '!.*no disk baseline' "$SB/out" || fail "$(grep baseline "$SB/out")"
+}

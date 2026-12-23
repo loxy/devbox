@@ -68,6 +68,8 @@ source "$LIB_DIR/docker.sh" || missing docker.sh
 source "$LIB_DIR/claude.sh" || missing claude.sh
 # shellcheck source=../lib/vm-cleanup/jetbrains.sh
 source "$LIB_DIR/jetbrains.sh" || missing jetbrains.sh
+# shellcheck source=../lib/disk.sh
+source "$LIB_DIR/../disk.sh" || missing ../disk.sh
 
 # Tests only: a file that replaces functions (process access, ...). Honored only
 # inside a test sandbox, where HOME lies next to the file. Anywhere else a stray
@@ -142,6 +144,7 @@ fi
 FAILED=0
 before=$(used)
 echo "Disk before: $before"
+echo "             $(disk_line)"
 (( APPLY )) || echo "Dry run — pass --apply to clean, or -i to pick steps."
 echo
 ran=()
