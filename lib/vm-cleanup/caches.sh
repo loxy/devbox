@@ -4,13 +4,14 @@
 scan_npm() {
   have npm || return 0
   # content-v2 at top level is a legacy cache layout `npm cache clean` ignores.
-  add npm safe "npm + npx caches" "$(size ~/.npm/_cacache ~/.npm/_npx ~/.npm/content-v2)"
+  add npm safe "npm + npx caches" "$(size ~/.npm/_cacache ~/.npm/_npx ~/.npm/content-v2)" \
+    ~/.npm/_cacache ~/.npm/_npx ~/.npm/content-v2
 }
 run_npm() { npm cache clean --force; rm -rf "$HOME"/.npm/_npx/* "$HOME"/.npm/content-v2; }
 
 scan_gobuild() {
   have go || return 0
-  add gobuild safe "Go build + test cache" "$(size ~/.cache/go-build)"
+  add gobuild safe "Go build + test cache" "$(size ~/.cache/go-build)" ~/.cache/go-build
 }
 run_gobuild() { go clean -cache -testcache -fuzzcache; }
 
@@ -19,7 +20,7 @@ scan_node_compile_cache() {
   local dir=${NODE_COMPILE_CACHE:-$TMP/node-compile-cache}
   NODE_CC_DIRS=("$dir"/*)
   (( ${#NODE_CC_DIRS[@]} )) || return 0
-  add nodecc safe "Node compile cache (${#NODE_CC_DIRS[@]} versions)" "$(size "$dir")"
+  add nodecc safe "Node compile cache (${#NODE_CC_DIRS[@]} versions)" "$(size "$dir")" "${NODE_CC_DIRS[@]}"
 }
 run_nodecc() { rm -rf "${NODE_CC_DIRS[@]}"; }
 
@@ -27,7 +28,7 @@ run_nodecc() { rm -rf "${NODE_CC_DIRS[@]}"; }
 scan_crash_dumps() {
   CRASH_DUMPS=(~/java_error_in_*.hprof ~/java_error_in_*.log ~/hs_err_pid*.log)
   (( ${#CRASH_DUMPS[@]} )) || return 0
-  add crashdump safe "JVM crash dumps in ~ (${#CRASH_DUMPS[@]} files)" "$(size "${CRASH_DUMPS[@]}")"
+  add crashdump safe "JVM crash dumps in ~ (${#CRASH_DUMPS[@]} files)" "$(size "${CRASH_DUMPS[@]}")" "${CRASH_DUMPS[@]}"
 }
 run_crashdump() { rm -f "${CRASH_DUMPS[@]}"; }
 
@@ -47,7 +48,7 @@ scan_uv() {
   if uv_locked; then
     note "uv cache skipped: a running uv process (uv run, uvx) holds it"
   else
-    add uv safe "uv cache (files shared with venvs stay)" "$(numfmt --to=iec "$free")"
+    add uv safe "uv cache (files shared with venvs stay)" "$(numfmt --to=iec "$free")" "$dir"
   fi
 }
 uv_locked() { [[ -e $UV_LOCK ]] && ! flock -n "$UV_LOCK" true 2>/dev/null; }
@@ -62,13 +63,13 @@ run_uv() {
 # Node headers for native addons; re-downloaded by the next native build.
 scan_node_gyp() {
   [[ -d ~/.cache/node-gyp ]] || return 0
-  add nodegyp safe "node-gyp headers" "$(size ~/.cache/node-gyp)"
+  add nodegyp safe "node-gyp headers" "$(size ~/.cache/node-gyp)" ~/.cache/node-gyp
 }
 run_nodegyp() { rm -rf "$HOME"/.cache/node-gyp; }
 
 scan_gomod() {
   have go || return 0
-  add gomod deep "Go module cache (re-downloads on next build)" "$(size ~/go/pkg/mod)"
+  add gomod deep "Go module cache (re-downloads on next build)" "$(size ~/go/pkg/mod)" ~/go/pkg/mod
 }
 run_gomod() { go clean -modcache; }
 
@@ -78,7 +79,7 @@ scan_mise() {
   have mise || return 0
   mapfile -t dirs < <(cd / && mise prune --dry-run 2>&1 | sed -n 's|.*remove ~|'"$HOME"'|p')
   (( ${#dirs[@]} )) || return 0
-  add mise deep "unused mise tool versions (${#dirs[@]})" "$(size "${dirs[@]}")"
+  add mise deep "unused mise tool versions (${#dirs[@]})" "$(size "${dirs[@]}")" "${dirs[@]}"
 }
 run_mise() { cd / && mise prune -y; }
 
@@ -119,6 +120,6 @@ scan_volta() {
     grep -qxF "${d##*/}" <<<"$needed" || VOLTA_OLD+=("$d")
   done
   (( ${#VOLTA_OLD[@]} )) || return 0
-  add volta deep "unused Volta node versions: ${VOLTA_OLD[*]##*/}" "$(size "${VOLTA_OLD[@]}")"
+  add volta deep "unused Volta node versions: ${VOLTA_OLD[*]##*/}" "$(size "${VOLTA_OLD[@]}")" "${VOLTA_OLD[@]}"
 }
 run_volta() { rm -rf "${VOLTA_OLD[@]}"; rm -f "$HOME"/.volta/tools/inventory/node/*.tar.gz; }

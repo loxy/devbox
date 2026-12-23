@@ -232,9 +232,10 @@ checklist, the run loop, the health check and the report. The steps live in
 | `jetbrains.sh` | IDE detection, indexes, old backends and IDE versions |
 
 A step is two functions. `scan_<area>` decides whether it applies and registers
-it with `add <id> <safe|deep> <description> <size hint>`, filling the arrays the
-step will work on. `run_<id>` does the work. It runs in a subshell, so it may
-`cd`, and a non-zero status counts as a failed step. To add a step, write both
+it with `add <id> <safe|deep> <description> <size hint> [path...]`, filling the
+arrays the step will work on. The paths are what it will delete: `devbox-disk`
+needs them to tell which growth no step covers. `run_<id>` does the work. It runs
+in a subshell, so it may `cd`, and a non-zero status counts as a failed step. To add a step, write both
 functions and put the scan into the list in `bin/vm-cleanup`. That list sets the
 order in the checklist and in a run. Also assign the step to an area in
 `step_area` in `bin/devbox-disk`; a test fails if you forget.

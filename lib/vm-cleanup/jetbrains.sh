@@ -155,12 +155,12 @@ scan_jetbrains() {
     # (deleting it forces a full re-download); LocalHistory is user data.
     JB_TARGETS=(~/.cache/JetBrains/*/{index,caches,vcs-log,log})
     (( ${#JB_TARGETS[@]} )) && add jetbrains deep "JetBrains indexes + caches (backend kept)" \
-      "$(size "${JB_TARGETS[@]}")"
+      "$(size "${JB_TARGETS[@]}")" "${JB_TARGETS[@]}"
     # Backend versions superseded by an IDE update: keep the newest per product.
     if have jq; then
       mapfile -t JB_OLD_DISTS < <(old_jetbrains_dists)
       (( ${#JB_OLD_DISTS[@]} )) && add jbdist deep "old JetBrains backend versions" \
-        "$(size "${JB_OLD_DISTS[@]}")"
+        "$(size "${JB_OLD_DISTS[@]}")" "${JB_OLD_DISTS[@]}"
     fi
   fi
 
@@ -173,7 +173,7 @@ scan_jetbrains() {
   fi
   mapfile -t JB_OLD_VERSIONS < <(old_jetbrains_versions ~/.cache/JetBrains ~/.local/share/JetBrains)
   (( ${#JB_OLD_VERSIONS[@]} )) && add jbold deep "previous JetBrains IDE versions (caches + plugins)" \
-    "$(size "${JB_OLD_VERSIONS[@]}")"
+    "$(size "${JB_OLD_VERSIONS[@]}")" "${JB_OLD_VERSIONS[@]}"
   return 0
 }
 run_jetbrains() { rm -rf "${JB_TARGETS[@]}"; }

@@ -196,6 +196,20 @@ test_disk_guard_catches_a_scan_of_the_real_disk() {
   [[ -s $SB/escapes ]] || fail "not recorded"
 }
 
+# Every step but Docker's must report its paths, or its files show as uncovered.
+test_cleanup_list_reports_paths_of_every_step() {
+  fixture_all; mkfile "$SB/home/.cache/uv/archive/y" 2000000
+  run_vmc --list
+  assert_rc 0
+  local id
+  for id in $(awk -F'\t' '$1 != "note" && $1 != "path" { print $1 }' "$SB/out"); do
+    case $id in buildkit|crossbuild|images|volumes|tagged) continue ;; esac
+    grep -q "^path"$'\t'"$id"$'\t'"$SB" "$SB/out" || fail "no paths for step $id"
+  done
+  grep -q '^path'$'\t''jbdist' "$SB/out" || fail "fixture without jbdist"
+  assert_exists .cache/node-gyp go/pkg/mod .npm/_cacache
+}
+
 test_cleanup_prints_growth_without_crawling_or_writing() {
   fixture_caches
   run_vmc
